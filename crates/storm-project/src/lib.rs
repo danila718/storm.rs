@@ -5,6 +5,15 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use storm_core::ProjectContext;
 
+mod index;
+mod session;
+mod watch;
+pub use index::*;
+pub use session::*;
+pub use watch::*;
+
+pub const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
+
 #[derive(Clone)]
 pub struct LoadedFile {
     pub path: std::path::PathBuf,
@@ -15,8 +24,8 @@ pub fn load_file(root: &Path, path: &Path) -> Result<LoadedFile> {
     let path = path.canonicalize()?;
     ensure!(path.starts_with(root), "File is outside the open project");
     ensure!(
-        path.metadata()?.len() <= 5 * 1024 * 1024,
-        "Prototype supports text files up to 5 MiB"
+        path.metadata()?.len() <= MAX_FILE_BYTES,
+        "Editor supports text files up to 5 MiB"
     );
     let text = std::fs::read_to_string(&path).context("Cannot read UTF-8 text file")?;
     ensure!(!text.contains('\0'), "Binary files cannot be edited");
@@ -24,6 +33,47 @@ pub fn load_file(root: &Path, path: &Path) -> Result<LoadedFile> {
         path,
         text: text.into(),
     })
+}
+
+/// A new file must have an existing parent inside the project. Never overwrite.
+pub fn create_file(root: &Path, relative: &Path, text: &str) -> Result<LoadedFile> {
+    use std::io::Write;
+    let path = destination(root, relative)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    temporary.write_all(text.as_bytes())?;
+    temporary.as_file().sync_all()?;
+    temporary.persist_noclobber(&path)?;
+    load_file(root, &path)
+}
+
+pub fn destination(root: &Path, relative: &Path) -> Result<std::path::PathBuf> {
+    ensure!(
+        !relative.as_os_str().is_empty()
+            && relative
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_))),
+        "Use a relative path without .. or . components"
+    );
+    let path = root.join(relative);
+    let parent = path.parent().context("Missing parent")?.canonicalize()?;
+    ensure!(parent.starts_with(root), "Parent is outside the project");
+    Ok(parent.join(path.file_name().context("Missing filename")?))
+}
+
+/// Hard-link then unlink gives a no-clobber rename on the project's filesystem.
+pub fn rename_file(root: &Path, source: &Path, relative: &Path) -> Result<std::path::PathBuf> {
+    let source = load_file(root, source)?.path;
+    let target = destination(root, relative)?;
+    if source == target {
+        return Ok(source);
+    }
+    std::fs::hard_link(&source, &target)
+        .context("Cannot rename (destination may already exist)")?;
+    if let Err(error) = std::fs::remove_file(&source) {
+        let _ = std::fs::remove_file(&target);
+        return Err(error.into());
+    }
+    Ok(target)
 }
 
 pub fn save_file(path: &Path, previous: &str, text: &str) -> Result<()> {

@@ -13,6 +13,8 @@ storm.rs — нативная IDE на Rust с универсальной язы
 
 - [ADR-0002: контракты сквозного прототипа](adr/0002-prototype-integration.md).
 - [Этап 2: реализация и проверки](plans/0003-vertical-prototype.md).
+- [ADR-0003: документы и восстановление](adr/0003-project-editor-recovery.md).
+- [Этап 3: проект и редактор](plans/0004-project-editor.md).
 
 ## Как разделяем ADR и планы
 

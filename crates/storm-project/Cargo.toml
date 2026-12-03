@@ -9,6 +9,12 @@ publish.workspace = true
 storm-core.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true
+async-channel.workspace = true
+ignore.workspace = true
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true
