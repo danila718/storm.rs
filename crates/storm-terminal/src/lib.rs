@@ -333,6 +333,11 @@ impl Session {
         self.updates.clone()
     }
     pub fn write(&self, bytes: Vec<u8>) -> Result<()> {
+        self.write_protocol(bytes)?;
+        self.scroll_bottom();
+        Ok(())
+    }
+    pub fn write_protocol(&self, bytes: Vec<u8>) -> Result<()> {
         if bytes.len() > MAX_INPUT_BYTES {
             bail!("Terminal input is limited to 1 MiB per paste");
         }
@@ -342,7 +347,6 @@ impl Session {
         self.input
             .try_send(bytes)
             .context("Terminal input queue is full or closed")?;
-        self.scroll_bottom();
         Ok(())
     }
     pub fn resize(&self, columns: usize, rows: usize) -> Result<()> {

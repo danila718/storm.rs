@@ -2,6 +2,7 @@ mod commands;
 mod completion;
 mod git_view;
 mod logging;
+mod terminal_panel;
 mod terminal_view;
 mod workspace;
 

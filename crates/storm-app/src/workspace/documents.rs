@@ -159,7 +159,6 @@ impl Workspace {
                     this.lsp = None;
                     this.trusted = false;
                     this.starting_tools = false;
-                    this.starting_terminal = false;
                     this.project = Some(project);
                     this.start_project(window, cx);
                     cx.notify();

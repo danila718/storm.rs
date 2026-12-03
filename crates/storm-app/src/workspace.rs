@@ -41,14 +41,13 @@ pub struct Workspace {
     search_task: Option<Task<()>>,
     search_revision: u64,
     path_input: Entity<component::input::InputState>,
-    terminal: Option<Entity<crate::terminal_view::TerminalView>>,
+    terminal: Option<Entity<crate::terminal_panel::TerminalPanel>>,
     git: Option<Entity<crate::git_view::GitView>>,
     lsp: Option<storm_lsp::Client>,
     generation: u64,
     trusted: bool,
     saving: bool,
     starting_tools: bool,
-    starting_terminal: bool,
     settings: Settings,
     writer: SettingsWriter,
     project: Option<ProjectContext>,
@@ -110,7 +109,6 @@ impl Workspace {
             trusted: false,
             saving: false,
             starting_tools: false,
-            starting_terminal: false,
             settings,
             writer,
             project,
@@ -213,7 +211,29 @@ impl Workspace {
                 return;
             }
             CommandId::RestartTerminal => {
-                self.restart_terminal(cx);
+                if let Some(terminal) = &self.terminal {
+                    terminal.update(cx, |panel, cx| panel.close_active(true, window, cx));
+                }
+                return;
+            }
+            CommandId::NewTerminal
+            | CommandId::CloseTerminal
+            | CommandId::NextTerminal
+            | CommandId::PreviousTerminal => {
+                if let Some(terminal) = &self.terminal {
+                    terminal.update(cx, |panel, cx| match command {
+                        CommandId::NewTerminal => panel.new_session(window, cx),
+                        CommandId::CloseTerminal => panel.close_active(false, window, cx),
+                        CommandId::NextTerminal => panel.cycle(1, window, cx),
+                        _ => panel.cycle(-1, window, cx),
+                    });
+                    self.settings.bottom_panel = BottomPanel::Terminal;
+                    self.settings.bottom_visible = true;
+                    self.persist(cx);
+                } else {
+                    self.status = "Trust this project and start tools to open a terminal.".into();
+                }
+                cx.notify();
                 return;
             }
             CommandId::RefreshGit => {
@@ -446,7 +466,9 @@ impl Workspace {
             self.git = Some(cx.new(|cx| crate::git_view::GitView::new(root.clone(), window, cx)));
         }
         if self.terminal.is_none() {
-            self.restart_terminal(cx);
+            self.terminal = Some(
+                cx.new(|cx| crate::terminal_panel::TerminalPanel::new(root.clone(), window, cx)),
+            );
         }
         let settings = self.settings.clone();
         self.status = "Starting Phpactor…".into();
@@ -476,43 +498,6 @@ impl Workspace {
                         this.status = "Phpactor ready · Ctrl+Alt+Space for completion".into();
                     }
                     Err(error) => this.status = format!("Phpactor: {error:#}").into(),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn restart_terminal(&mut self, cx: &mut Context<Self>) {
-        if !self.trusted || self.starting_terminal {
-            return;
-        }
-        let Some(project) = &self.project else {
-            return;
-        };
-        let root = project.root.clone();
-        let generation = self.generation;
-        self.starting_terminal = true;
-        self.terminal = None;
-        let work = cx.background_spawn(async move {
-            let shell = std::env::var_os("SHELL")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| "/bin/zsh".into());
-            storm_terminal::Session::start(&root, &shell)
-        });
-        cx.spawn(async move |owner, cx| {
-            let result = work.await;
-            let _ = owner.update(cx, |this, cx| {
-                if generation != this.generation {
-                    return;
-                }
-                this.starting_terminal = false;
-                match result {
-                    Ok(session) => {
-                        this.terminal =
-                            Some(cx.new(|cx| crate::terminal_view::TerminalView::new(session, cx)))
-                    }
-                    Err(error) => this.status = format!("Terminal: {error:#}").into(),
                 }
                 cx.notify();
             });

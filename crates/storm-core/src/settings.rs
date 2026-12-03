@@ -37,6 +37,10 @@ pub enum CommandId {
     StartTools,
     RefreshGit,
     RestartTerminal,
+    NewTerminal,
+    CloseTerminal,
+    NextTerminal,
+    PreviousTerminal,
     OpenProject,
     CommandPalette,
     ToggleSidebar,
@@ -48,7 +52,7 @@ pub enum CommandId {
 }
 
 impl CommandId {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 28] = [
         Self::NewFile,
         Self::RenameFile,
         Self::CloseTab,
@@ -65,6 +69,10 @@ impl CommandId {
         Self::StartTools,
         Self::RefreshGit,
         Self::RestartTerminal,
+        Self::NewTerminal,
+        Self::CloseTerminal,
+        Self::NextTerminal,
+        Self::PreviousTerminal,
         Self::OpenProject,
         Self::CommandPalette,
         Self::ToggleSidebar,
@@ -93,6 +101,10 @@ impl CommandId {
             Self::StartTools => "Trust project and start tools",
             Self::RefreshGit => "Refresh Git",
             Self::RestartTerminal => "Restart terminal",
+            Self::NewTerminal => "New terminal",
+            Self::CloseTerminal => "Close terminal",
+            Self::NextTerminal => "Next terminal",
+            Self::PreviousTerminal => "Previous terminal",
             Self::OpenProject => "Open project…",
             Self::CommandPalette => "Command palette",
             Self::ToggleSidebar => "Toggle project sidebar",
@@ -122,6 +134,10 @@ impl CommandId {
             Self::StartTools => "cmd-alt-r",
             Self::RefreshGit => "cmd-alt-g",
             Self::RestartTerminal => "cmd-alt-backspace",
+            Self::NewTerminal => "cmd-shift-t",
+            Self::CloseTerminal => "cmd-shift-w",
+            Self::NextTerminal => "cmd-alt-]",
+            Self::PreviousTerminal => "cmd-alt-[",
             Self::OpenProject => "cmd-o",
             Self::CommandPalette => "cmd-shift-p",
             Self::ToggleSidebar => "cmd-b",

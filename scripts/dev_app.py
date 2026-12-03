@@ -3,6 +3,7 @@
 from pathlib import Path
 import plistlib
 import shutil
+import tempfile
 
 root = Path(__file__).resolve().parents[1]
 binary = root / "target/debug/storm"
@@ -12,7 +13,10 @@ bundle = root / ".local/Storm.app"
 contents = bundle / "Contents"
 executable = contents / "MacOS/storm"
 executable.parent.mkdir(parents=True, exist_ok=True)
-shutil.copy2(binary, executable)
+with tempfile.TemporaryDirectory(dir=executable.parent) as temp:
+    replacement = Path(temp) / "storm"
+    shutil.copy2(binary, replacement)
+    replacement.replace(executable)
 with (contents / "Info.plist").open("wb") as file:
     plistlib.dump({
         "CFBundleIdentifier": "dev.storm.ide",

@@ -184,7 +184,9 @@ fn lazygit_uses_alternate_screen_and_returns_to_shell() {
     });
     session.resize(110, 30).unwrap();
     wait_for(&session, |s| s.columns == 110 && s.rows == 30);
-    // First launch may show the welcome popup.
-    session.write(b"\x1bq".to_vec()).unwrap();
+    // First launch shows a welcome popup that requires Enter.
+    session.write(b"\r".to_vec()).unwrap();
+    wait_for(&session, |s| !s.text().contains("Thanks for using lazygit"));
+    session.write(b"q".to_vec()).unwrap();
     wait_for(&session, |s| !s.alternate);
 }

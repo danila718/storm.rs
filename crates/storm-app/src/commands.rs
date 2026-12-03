@@ -22,6 +22,10 @@ actions!(
         StartTools,
         RefreshGit,
         RestartTerminal,
+        PreviousTerminal,
+        NextTerminal,
+        CloseTerminal,
+        NewTerminal,
         OpenProject,
         CommandPalette,
         ToggleSidebar,
@@ -51,6 +55,10 @@ pub fn action(command: CommandId) -> Box<dyn Action> {
         CommandId::StartTools => Box::new(StartTools),
         CommandId::RefreshGit => Box::new(RefreshGit),
         CommandId::RestartTerminal => Box::new(RestartTerminal),
+        CommandId::PreviousTerminal => Box::new(PreviousTerminal),
+        CommandId::NextTerminal => Box::new(NextTerminal),
+        CommandId::CloseTerminal => Box::new(CloseTerminal),
+        CommandId::NewTerminal => Box::new(NewTerminal),
         CommandId::OpenProject => Box::new(OpenProject),
         CommandId::CommandPalette => Box::new(CommandPalette),
         CommandId::ToggleSidebar => Box::new(ToggleSidebar),
@@ -81,7 +89,14 @@ pub fn bind(settings: &Settings, cx: &mut App) -> Result<()> {
             KeyBinding::load(
                 settings.shortcut(command),
                 action(command),
-                None,
+                // Terminal programs own F2 and Ctrl+Alt+Space while focused.
+                if matches!(command, CommandId::RenameFile | CommandId::Complete) {
+                    Some(std::rc::Rc::new(KeyBindingContextPredicate::parse(
+                        "!Terminal",
+                    )?))
+                } else {
+                    None
+                },
                 false,
                 None,
                 cx,
@@ -149,6 +164,10 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
     handle!(StartTools, StartTools);
     handle!(RefreshGit, RefreshGit);
     handle!(RestartTerminal, RestartTerminal);
+    handle!(PreviousTerminal, PreviousTerminal);
+    handle!(NextTerminal, NextTerminal);
+    handle!(CloseTerminal, CloseTerminal);
+    handle!(NewTerminal, NewTerminal);
     handle!(OpenProject, OpenProject);
     handle!(CommandPalette, CommandPalette);
     handle!(ToggleSidebar, ToggleSidebar);
@@ -193,6 +212,11 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
                 MenuItem::action("Merge editors", MergeEditors),
                 MenuItem::separator(),
                 MenuItem::action("Terminal", ShowTerminal),
+                MenuItem::action("New terminal", NewTerminal),
+                MenuItem::action("Close terminal", CloseTerminal),
+                MenuItem::action("Restart terminal", RestartTerminal),
+                MenuItem::action("Next terminal", NextTerminal),
+                MenuItem::action("Previous terminal", PreviousTerminal),
                 MenuItem::action("Git", ShowGit),
             ],
         },
