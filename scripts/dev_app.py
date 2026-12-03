@@ -1,0 +1,29 @@
+"""Wrap an existing debug build in a local macOS app for native UI inspection."""
+
+from pathlib import Path
+import plistlib
+import shutil
+
+root = Path(__file__).resolve().parents[1]
+binary = root / "target/debug/storm"
+if not binary.is_file():
+    raise SystemExit("Build the app first: cargo build --locked -p storm-app")
+bundle = root / ".local/Storm.app"
+contents = bundle / "Contents"
+executable = contents / "MacOS/storm"
+executable.parent.mkdir(parents=True, exist_ok=True)
+shutil.copy2(binary, executable)
+with (contents / "Info.plist").open("wb") as file:
+    plistlib.dump({
+        "CFBundleIdentifier": "dev.storm.ide",
+        "CFBundleName": "Storm",
+        "CFBundleDisplayName": "storm.rs",
+        "CFBundleExecutable": "storm",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "0.1.0",
+        "CFBundleVersion": "1",
+        "LSMinimumSystemVersion": "15.0",
+        "NSHighResolutionCapable": True,
+        "LSEnvironment": {"STORM_DATA_DIR": str(root / ".local/dev-data")},
+    }, file)
+print(bundle)

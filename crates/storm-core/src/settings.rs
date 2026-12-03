@@ -1,0 +1,137 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    Light,
+    #[default]
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BottomPanel {
+    #[default]
+    Terminal,
+    Git,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandId {
+    OpenProject,
+    CommandPalette,
+    ToggleSidebar,
+    ToggleBottomPanel,
+    ShowTerminal,
+    ShowGit,
+    ToggleTheme,
+    Quit,
+}
+
+impl CommandId {
+    pub const ALL: [Self; 8] = [
+        Self::OpenProject,
+        Self::CommandPalette,
+        Self::ToggleSidebar,
+        Self::ToggleBottomPanel,
+        Self::ShowTerminal,
+        Self::ShowGit,
+        Self::ToggleTheme,
+        Self::Quit,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OpenProject => "Open project…",
+            Self::CommandPalette => "Command palette",
+            Self::ToggleSidebar => "Toggle project sidebar",
+            Self::ToggleBottomPanel => "Toggle bottom panel",
+            Self::ShowTerminal => "Show terminal",
+            Self::ShowGit => "Show Git",
+            Self::ToggleTheme => "Switch light / dark theme",
+            Self::Quit => "Quit storm.rs",
+        }
+    }
+
+    pub fn default_shortcut(self) -> &'static str {
+        match self {
+            Self::OpenProject => "cmd-o",
+            Self::CommandPalette => "cmd-shift-p",
+            Self::ToggleSidebar => "cmd-b",
+            Self::ToggleBottomPanel => "cmd-j",
+            Self::ShowTerminal => "ctrl-`",
+            Self::ShowGit => "cmd-shift-g",
+            Self::ToggleTheme => "cmd-alt-t",
+            Self::Quit => "cmd-q",
+        }
+    }
+}
+
+/// Additive settings default individually; incompatible schemas fail without overwriting the file.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub schema_version: u32,
+    pub theme: ThemePreference,
+    pub font_size: u16,
+    pub sidebar_visible: bool,
+    pub sidebar_width: u16,
+    pub bottom_visible: bool,
+    pub bottom_height: u16,
+    pub bottom_panel: BottomPanel,
+    pub keybindings: BTreeMap<CommandId, String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            theme: ThemePreference::Dark,
+            font_size: 14,
+            sidebar_visible: true,
+            sidebar_width: 250,
+            bottom_visible: true,
+            bottom_height: 210,
+            bottom_panel: BottomPanel::Terminal,
+            keybindings: BTreeMap::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn shortcut(&self, command: CommandId) -> &str {
+        self.keybindings
+            .get(&command)
+            .map(String::as_str)
+            .unwrap_or_else(|| command.default_shortcut())
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != 1 {
+            return Err(format!(
+                "Unsupported settings schema: {}",
+                self.schema_version
+            ));
+        }
+        for (name, value, min, max) in [
+            ("font_size", self.font_size, 10, 28),
+            ("sidebar_width", self.sidebar_width, 180, 480),
+            ("bottom_height", self.bottom_height, 120, 600),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(format!("{name} must be between {min} and {max}"));
+            }
+        }
+        let mut shortcuts = BTreeSet::new();
+        for command in CommandId::ALL {
+            let shortcut = self.shortcut(command);
+            if shortcut.trim().is_empty() || !shortcuts.insert(shortcut) {
+                return Err(format!("Empty or duplicate shortcut for {command:?}"));
+            }
+        }
+        Ok(())
+    }
+}

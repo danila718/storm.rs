@@ -1,0 +1,26 @@
+[package]
+name = "storm-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "storm"
+path = "src/main.rs"
+
+[dependencies]
+storm-core.workspace = true
+storm-platform.workspace = true
+storm-project.workspace = true
+gpui-kit.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

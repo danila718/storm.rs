@@ -1,0 +1,18 @@
+[package]
+name = "storm-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+storm-core.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+dirs.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
