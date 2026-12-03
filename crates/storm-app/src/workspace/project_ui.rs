@@ -1,9 +1,12 @@
+use super::project_tree::{file_icon, visible_entries};
 use super::*;
 use component::{
+    Icon, StyledExt,
     dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter},
     input::{Input, InputState},
+    tooltip::Tooltip,
 };
-use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{assets::IconName, prelude::FluentBuilder};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -255,6 +258,31 @@ impl Workspace {
         })
         .detach();
     }
+    pub(super) fn reveal_active_file(&mut self, cx: &App) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let Some(document) = &self.document else {
+            return;
+        };
+        let Ok(relative) = document.read(cx).path.strip_prefix(&project.root) else {
+            return;
+        };
+        self.expanded.extend(
+            relative
+                .ancestors()
+                .skip(1)
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(PathBuf::from),
+        );
+        if let Some(index) = visible_entries(&self.index, &self.expanded)
+            .iter()
+            .position(|entry| entry.path == relative)
+        {
+            self.tree_scroll.scroll_to_item(index, ScrollStrategy::Top);
+        }
+    }
+
     pub(super) fn project_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let root = self
             .project
@@ -327,30 +355,31 @@ impl Workspace {
                 )
                 .into_any_element()
         } else {
-            let mut entries: Vec<_> = self
-                .index
-                .entries
-                .iter()
-                .filter(|e| {
-                    e.path
-                        .ancestors()
-                        .skip(1)
-                        .filter(|p| !p.as_os_str().is_empty())
-                        .all(|p| self.expanded.contains(p))
-                })
-                .cloned()
-                .collect();
-            entries.sort_by(|a, b| {
-                let a: Vec<_> = a.path.components().collect();
-                let b: Vec<_> = b.path.components().collect();
-                a.cmp(&b)
-            });
+            let entries = visible_entries(&self.index, &self.expanded);
+            let active_path = self.document.as_ref().map(|doc| doc.read(cx).path.clone());
             let expanded = self.expanded.clone();
             div()
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(div().px_3().py_2().text_xs().child(Label::new(name)))
+                .child(
+                    div()
+                        .h_9()
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(cx.theme().sidebar_border)
+                        .text_sm()
+                        .font_semibold()
+                        .child(
+                            Icon::new(IconName::FolderOpen)
+                                .size(px(16.))
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(name)),
+                )
                 .child(
                     div()
                         .flex()
@@ -368,57 +397,149 @@ impl Workspace {
                         )),
                 )
                 .child(
-                    uniform_list("project-tree", entries.len(), move |range, _, cx| {
-                        range
-                            .map(|i| {
-                                let entry = entries[i].clone();
-                                let owner = owner.clone();
-                                let root = root.clone();
-                                let depth = entry.path.components().count().saturating_sub(1);
-                                let marker = if entry.directory {
-                                    if expanded.contains(&entry.path) {
-                                        "▾ "
-                                    } else {
-                                        "▸ "
-                                    }
-                                } else {
-                                    "  "
-                                };
-                                let label = format!(
-                                    "{marker}{}",
-                                    entry.path.file_name().unwrap_or_default().to_string_lossy()
-                                );
-                                div()
-                                    .id(("tree-entry", i))
-                                    .h_7()
-                                    .pl(px(8. + depth as f32 * 14.))
-                                    .pr_2()
-                                    .overflow_hidden()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(cx.theme().accent))
-                                    .child(Label::new(label))
-                                    .on_click(move |_, window, cx| {
-                                        let _ = owner.update(cx, |this, cx| {
-                                            if entry.directory {
-                                                if !this.expanded.remove(&entry.path) {
-                                                    this.expanded.insert(entry.path.clone());
-                                                }
-                                                cx.notify();
+                    div()
+                        .id("project-tree-container")
+                        .role(Role::Tree)
+                        .aria_label("Project files")
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            uniform_list("project-tree", entries.len(), move |range, _, cx| {
+                                range
+                                    .map(|i| {
+                                        let entry = entries[i].clone();
+                                        let owner = owner.clone();
+                                        let root = root.clone();
+                                        let depth =
+                                            entry.path.components().count().saturating_sub(1);
+                                        let is_expanded = expanded.contains(&entry.path);
+                                        let selected = active_path
+                                            .as_ref()
+                                            .is_some_and(|path| *path == root.join(&entry.path));
+                                        let label = entry
+                                            .path
+                                            .file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy()
+                                            .into_owned();
+                                        let tooltip = entry.path.to_string_lossy().into_owned();
+                                        let (icon, color) = if entry.directory {
+                                            (
+                                                if is_expanded {
+                                                    IconName::FolderOpen
+                                                } else {
+                                                    IconName::FolderClosed
+                                                },
+                                                if cx.theme().is_dark() {
+                                                    0x91b3da
+                                                } else {
+                                                    0x587ca5
+                                                },
+                                            )
+                                        } else {
+                                            file_icon(&entry.path, cx.theme().is_dark())
+                                        };
+                                        let selection = cx.theme().selection.opacity(0.45);
+                                        let guide = cx.theme().sidebar_border;
+                                        let hover = cx.theme().sidebar_accent;
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "tree-entry:{}",
+                                                entry.path.display()
+                                            )))
+                                            .role(Role::TreeItem)
+                                            .aria_label(label.clone())
+                                            .aria_level(depth + 1)
+                                            .aria_selected(selected)
+                                            .when(entry.directory, |row| {
+                                                row.aria_expanded(is_expanded)
+                                            })
+                                            .relative()
+                                            .h_7()
+                                            .w_full()
+                                            .flex()
+                                            .items_center()
+                                            .pl(px(8. + depth as f32 * 18.))
+                                            .pr_2()
+                                            .border_l_2()
+                                            .border_color(if selected {
+                                                cx.theme().ring
                                             } else {
-                                                this.open_path(
-                                                    root.join(&entry.path),
-                                                    None,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }
-                                        });
+                                                transparent_black()
+                                            })
+                                            .text_size(px(13.))
+                                            .text_color(cx.theme().sidebar_foreground)
+                                            .when(selected, |row| row.bg(selection).font_medium())
+                                            .overflow_hidden()
+                                            .cursor_pointer()
+                                            .hover(move |style| {
+                                                style.bg(if selected { selection } else { hover })
+                                            })
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(tooltip.clone()).build(window, cx)
+                                            })
+                                            .children((0..depth).map(|level| {
+                                                div()
+                                                    .absolute()
+                                                    .left(px(15. + level as f32 * 18.))
+                                                    .top_0()
+                                                    .h_full()
+                                                    .w_px()
+                                                    .bg(guide)
+                                            }))
+                                            .child(
+                                                div()
+                                                    .w_4()
+                                                    .h_4()
+                                                    .mr_1()
+                                                    .flex_shrink_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .when(entry.directory, |slot| {
+                                                        slot.child(
+                                                    Icon::new(if is_expanded {
+                                                        IconName::ChevronDown
+                                                    } else {
+                                                        IconName::ChevronRight
+                                                    })
+                                                    .size(px(12.))
+                                                    .text_color(cx.theme().muted_foreground),
+                                                )
+                                                    }),
+                                            )
+                                            .child(
+                                                Icon::new(icon)
+                                                    .size(px(16.))
+                                                    .flex_shrink_0()
+                                                    .text_color(rgb(color))
+                                                    .mr(px(6.)),
+                                            )
+                                            .child(div().flex_1().min_w_0().truncate().child(label))
+                                            .on_click(move |_, window, cx| {
+                                                let _ = owner.update(cx, |this, cx| {
+                                                    if entry.directory {
+                                                        if !this.expanded.remove(&entry.path) {
+                                                            this.expanded
+                                                                .insert(entry.path.clone());
+                                                        }
+                                                        cx.notify();
+                                                    } else {
+                                                        this.open_path(
+                                                            root.join(&entry.path),
+                                                            None,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                });
+                                            })
                                     })
+                                    .collect()
                             })
-                            .collect()
-                    })
-                    .flex_1()
-                    .min_h_0(),
+                            .track_scroll(&self.tree_scroll)
+                            .size_full(),
+                        ),
                 )
                 .child(
                     div()

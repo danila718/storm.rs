@@ -1,4 +1,5 @@
 mod documents;
+mod project_tree;
 mod project_ui;
 
 use crate::commands;
@@ -33,6 +34,7 @@ pub struct Workspace {
     index: std::sync::Arc<storm_project::FileIndex>,
     watcher: Option<storm_project::ProjectWatcher>,
     expanded: std::collections::BTreeSet<std::path::PathBuf>,
+    tree_scroll: UniformListScrollHandle,
     search_input: Entity<component::input::InputState>,
     search_subscription: Option<Subscription>,
     search_mode: bool,
@@ -88,6 +90,7 @@ impl Workspace {
             index: Default::default(),
             watcher: None,
             expanded: Default::default(),
+            tree_scroll: UniformListScrollHandle::new(),
             search_input: cx.new(|cx| {
                 component::input::InputState::new(window, cx)
                     .placeholder("Find text (case sensitive)…")

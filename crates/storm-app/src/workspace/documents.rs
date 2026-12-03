@@ -148,6 +148,7 @@ impl Workspace {
                     this.index = Default::default();
                     this.watcher = None;
                     this.expanded.clear();
+                    this.tree_scroll = UniformListScrollHandle::new();
                     this.scanning = false;
                     this.recovery_error = false;
                     this.search_cancel
@@ -269,6 +270,7 @@ impl Workspace {
                             }
                             this.restoring = false;
                             this.document = this.active[this.active_group].clone();
+                            this.reveal_active_file(cx);
                             if let Some(doc) = &this.document {
                                 doc.update(cx, |doc, cx| doc.focus(window, cx));
                             }
@@ -473,6 +475,7 @@ impl Workspace {
             self.active_group = tab.group;
             self.active[tab.group] = Some(document.clone());
             self.document = Some(document.clone());
+            self.reveal_active_file(cx);
             document.update(cx, |doc, cx| {
                 if let Some(position) = position {
                     doc.jump(position, window, cx);

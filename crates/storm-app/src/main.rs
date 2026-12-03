@@ -1,3 +1,4 @@
+mod app_assets;
 mod commands;
 mod completion;
 mod git_view;
@@ -7,6 +8,7 @@ mod terminal_view;
 mod workspace;
 
 use anyhow::{Result, bail};
+use app_assets::AppAssets;
 use gpui_kit::*;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use storm_platform::{AppPaths, SettingsStore, SettingsWriter};
@@ -74,7 +76,7 @@ fn run_application(
     let startup_error = Rc::new(RefCell::new(None));
     let error = startup_error.clone();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), settings = %paths.settings.display(), "Starting storm.rs");
-    application().with_assets(assets::Assets).run(move |cx| {
+    application().with_assets(AppAssets).run(move |cx| {
         init(cx);
         if let Err(failure) = commands::bind(&settings, cx) {
             *error.borrow_mut() = Some(failure);
