@@ -13,6 +13,50 @@ use std::{
 };
 use storm_core::{DocumentId, DocumentSnapshot, DocumentVersion};
 
+pub fn register_languages() {
+    use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry};
+    let registry = LanguageRegistry::singleton();
+
+    registry.register(
+        "php_only",
+        &GrammarConfig::new(
+            "php_only",
+            tree_sitter_php::LANGUAGE_PHP_ONLY.into(),
+            vec![],
+            tree_sitter_php::HIGHLIGHTS_QUERY,
+            "",
+            "",
+        ),
+    );
+    let highlights = "(directive) @keyword (directive_start) @keyword (directive_end) @keyword (comment) @comment";
+    // Blade embeds PHP expressions without an opening PHP tag.
+    let injections = r#"
+        ((text) @injection.content (#set! injection.language "html") (#set! injection.combined))
+        ((php_only) @injection.content (#set! injection.language "php_only"))
+        ((parameter) @injection.content (#set! injection.language "php_only") (#set! injection.include-children))
+    "#;
+    registry.register(
+        "blade",
+        &GrammarConfig::new(
+            "blade",
+            tree_sitter_blade::LANGUAGE.into(),
+            vec!["php_only".into(), "html".into()],
+            highlights,
+            injections,
+            "",
+        ),
+    );
+}
+fn language_for_path(path: &std::path::Path) -> &'static str {
+    if path.to_string_lossy().ends_with(".blade.php") {
+        return "blade";
+    }
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("php") => "php",
+        Some("rs") => "rust",
+        _ => "plain",
+    }
+}
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub struct Changed;
 pub struct Focused;
@@ -22,17 +66,14 @@ pub struct Document {
     pub path: PathBuf,
     pub version: Arc<AtomicU64>,
     saved: Arc<str>,
+    cached_snapshot: std::cell::RefCell<(u64, Arc<str>)>,
     _subscription: Subscription,
 }
 impl EventEmitter<Changed> for Document {}
 impl EventEmitter<Focused> for Document {}
 impl Document {
     pub fn new(path: PathBuf, text: Arc<str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let language = match path.extension().and_then(|s| s.to_str()) {
-            Some("php") => "php",
-            Some("rs") => "rust",
-            _ => "plain",
-        };
+        let language = language_for_path(&path);
         let buffer = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language)
@@ -55,16 +96,22 @@ impl Document {
             id: DocumentId(NEXT_ID.fetch_add(1, Ordering::Relaxed)),
             path,
             version: Arc::new(AtomicU64::new(1)),
-            saved: text,
+            saved: text.clone(),
+            cached_snapshot: std::cell::RefCell::new((1, text)),
             _subscription: subscription,
         }
     }
     pub fn snapshot(&self, cx: &App) -> DocumentSnapshot {
+        let version = self.version.load(Ordering::SeqCst);
+        let mut cached = self.cached_snapshot.borrow_mut();
+        if cached.0 != version {
+            *cached = (version, self.buffer.read(cx).value().to_string().into());
+        }
         DocumentSnapshot {
             id: self.id,
-            version: DocumentVersion(self.version.load(Ordering::SeqCst)),
+            version: DocumentVersion(version),
             path: self.path.clone(),
-            text: self.buffer.read(cx).value().to_string().into(),
+            text: cached.1.clone(),
         }
     }
     pub fn baseline(&self) -> Arc<str> {
@@ -96,13 +143,10 @@ impl Document {
         self.version.fetch_add(1, Ordering::SeqCst);
         // A new LSP identity closes the previous URI on the next completion request.
         self.id = DocumentId(NEXT_ID.fetch_add(1, Ordering::Relaxed));
-        let language = match self.path.extension().and_then(|s| s.to_str()) {
-            Some("php") => "php",
-            Some("rs") => "rust",
-            _ => "plain",
-        };
+        let language = language_for_path(&self.path);
         self.buffer.update(cx, |state, cx| {
             state.lsp_mut().completion_provider = None;
+            state.lsp_mut().hover_provider = None;
             state.set_highlighter(language, cx);
         });
         cx.emit(Changed);
@@ -146,5 +190,20 @@ impl Render for Document {
             .bordered(false)
             .size_full()
             .font_family("Menlo")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn blade_grammar_and_injections_parse() {
+        super::register_languages();
+        let mut highlighter = gpui_kit::component::highlighter::SyntaxHighlighter::new("blade");
+        assert_eq!(highlighter.language().as_ref(), "blade");
+        let text = gpui_kit::component::input::Rope::from(
+            "<div>{{ $name }}</div>\n@foreach ($users as $user)\n<x-alert />\n@endforeach",
+        );
+        assert!(highlighter.update(None, &text, None));
+        assert!(highlighter.tree().is_some());
     }
 }

@@ -21,7 +21,7 @@ alacritty_terminal = "=0.26.0"
 portable-pty = "=0.9.0"
 lsp-types = "=0.97.0"
 url = "2"
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-php", "tree-sitter-rust"] }
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-php", "tree-sitter-rust", "tree-sitter-html"] }
 anyhow = "1"
 async-channel = "2"
 dirs = "6"

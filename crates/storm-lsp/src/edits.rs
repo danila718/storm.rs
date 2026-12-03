@@ -132,12 +132,10 @@ pub fn prepare_edit(
                     .to_string(),
             ));
         }
+        // Stable ordering preserves the LSP order of insertions at the same position.
         ranges.sort_by_key(|(start, end, _)| (*start, *end));
         for pair in ranges.windows(2) {
-            ensure!(
-                pair[0].1 <= pair[1].0 && pair[0].0 != pair[1].0,
-                "Overlapping or ambiguous edits"
-            );
+            ensure!(pair[0].1 <= pair[1].0, "Overlapping edits");
         }
         let mut after = before.to_string();
         for (start, end, new_text) in ranges.into_iter().rev() {
@@ -162,6 +160,33 @@ pub fn prepare_edit(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn ordered_insertions_and_multifile_preflight() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let first = root.path().join("first.php");
+        let second = root.path().join("second.php");
+        std::fs::write(&first, "body")?;
+        std::fs::write(&second, "second")?;
+        let position = json!({"line":0,"character":0});
+        let mut edit = json!({"changes":{crate::file_uri(&first)?:[
+            {"range":{"start":position,"end":position},"newText":"one "},
+            {"range":{"start":position,"end":position},"newText":"two "}
+        ]}});
+        let plan = prepare_edit(root.path(), &edit, |path| {
+            Ok((std::fs::read_to_string(path)?.into(), None))
+        })?;
+        assert_eq!(&*plan.files[0].after, "one two body");
+        edit["changes"][crate::file_uri(&second)?] = json!([{"range":{"start":{"line":99,"character":0},"end":{"line":99,"character":0}},"newText":"bad"}]);
+        assert!(
+            prepare_edit(root.path(), &edit, |path| Ok((
+                std::fs::read_to_string(path)?.into(),
+                None
+            )))
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(first)?, "body");
+        Ok(())
+    }
     #[test]
     fn unicode_positions_and_conflicting_edits_are_rejected() -> Result<()> {
         assert_eq!(byte_offset("😀x\r\ny", 0, 2)?, 4);

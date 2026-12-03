@@ -26,6 +26,10 @@ pub struct Server {
 }
 #[derive(Clone, Default)]
 pub struct Hub {
+    pub root: Option<PathBuf>,
+    known_scope_diagnostics:
+        std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(PathBuf, u64, String)>>>,
+    documents: std::sync::Arc<std::sync::Mutex<Vec<DocumentSnapshot>>>,
     pub servers: Vec<Server>,
     pub failures: Vec<String>,
 }
@@ -55,7 +59,10 @@ impl Hub {
                     )
                 })
             });
-            let mut hub = Self::default();
+            let mut hub = Self {
+                root: root.join("artisan").is_file().then(|| root.to_path_buf()),
+                ..Self::default()
+            };
             hub.add("Phpactor", &["php"], php_task.join().unwrap());
             if let Some(task) = laravel_task {
                 hub.add("Laravel", &["php", "blade"], task.join().unwrap());
@@ -98,6 +105,7 @@ impl Hub {
         server.languages.iter().any(|s| s == language_id(path))
     }
     pub fn sync(&self, documents: &[DocumentSnapshot]) {
+        *self.documents.lock().unwrap() = documents.to_vec();
         for server in &self.servers {
             let paths: Vec<PathBuf> = documents
                 .iter()
@@ -111,6 +119,54 @@ impl Hub {
                 }
             }
         }
+        let mut proven = std::collections::BTreeSet::new();
+        if let Some(root) = &self.root {
+            for server in self.servers.iter().filter(|s| s.name == "Phpactor") {
+                let diagnostics = server.client.diagnostics();
+                for document in documents {
+                    let Ok(uri) = file_uri(&document.path) else {
+                        continue;
+                    };
+                    let Some(params) = diagnostics
+                        .get(&uri)
+                        .filter(|p| p["version"].as_u64() == Some(document.version.0))
+                    else {
+                        continue;
+                    };
+                    for d in params["diagnostics"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|d| {
+                            d["code"] == "worse.missing_member_magic"
+                                && d["message"].as_str().is_some_and(|s| {
+                                    s.contains("Illuminate\\Database\\Eloquent\\Builder<")
+                                })
+                        })
+                    {
+                        let position = json!({"line":d["range"]["start"]["line"],"character":d["range"]["start"]["character"].as_u64().unwrap_or(0)+1});
+                        if crate::laravel::supplement(
+                            root,
+                            document,
+                            "textDocument/definition",
+                            &json!({"position":position}),
+                            documents,
+                        )
+                        .ok()
+                        .flatten()
+                        .is_some()
+                        {
+                            proven.insert((
+                                document.path.clone(),
+                                document.version.0,
+                                d["range"].to_string(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        *self.known_scope_diagnostics.lock().unwrap() = proven;
     }
     pub fn save(&self, document: &DocumentSnapshot) {
         for server in self
@@ -128,7 +184,7 @@ impl Hub {
         method: &str,
         params: Value,
     ) -> Vec<Response> {
-        std::thread::scope(|scope| {
+        let mut responses: Vec<Response> = std::thread::scope(|scope| {
             let tasks: Vec<_> = self
                 .servers
                 .iter()
@@ -138,7 +194,16 @@ impl Hub {
                         && s.client.supports(method)
                 })
                 .map(|s| {
-                    let params = params.clone();
+                    let mut params = params.clone();
+                    if method == "textDocument/codeAction"
+                        && let Some(diagnostics) = params
+                            .pointer_mut("/context/diagnostics")
+                            .and_then(Value::as_array_mut)
+                    {
+                        diagnostics
+                            .retain(|d| d["source"].as_str().is_none_or(|source| source == s.name));
+                    }
+
                     scope.spawn(move || (s, s.client.document_request(document, method, params)))
                 })
                 .collect();
@@ -158,14 +223,45 @@ impl Hub {
                     }
                 })
                 .collect()
-        })
+        });
+        if let Some(root) = &self.root
+            && let Ok(Some(value)) = crate::laravel::supplement(
+                root,
+                document,
+                method,
+                &params,
+                &self.documents.lock().unwrap(),
+            )
+        {
+            responses.push(Response {
+                server: "Laravel scopes (Storm)".into(),
+                value,
+            });
+        }
+        responses
     }
     pub fn completion(&self, document: DocumentSnapshot, offset: usize) -> Result<Value> {
         let (line, character) = crate::utf16_position(&document.text, offset)?;
+        let request_character = if language_id(&document.path) == "blade" {
+            let before = &document.text[..offset];
+            before
+                .rsplit('<')
+                .next()
+                .filter(|tail| {
+                    tail.starts_with("x-")
+                        && tail
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | ':'))
+                })
+                .map(|tail| character - (tail.encode_utf16().count() as u32 - 2))
+                .unwrap_or(character)
+        } else {
+            character
+        };
         let responses = self.request(
             &document,
             "textDocument/completion",
-            json!({"position":{"line":line,"character":character},"context":{"triggerKind":1}}),
+            json!({"position":{"line":line,"character":request_character},"context":{"triggerKind":1}}),
         );
         let mut items = Vec::new();
         for response in responses {
@@ -176,6 +272,13 @@ impl Hub {
             {
                 for value in values {
                     let mut value = value.clone();
+                    if request_character != character
+                        && value["textEdit"]["range"]["end"]
+                            == json!({"line":line,"character":request_character})
+                    {
+                        value["textEdit"]["range"]["end"]["character"] = json!(character);
+                    }
+
                     let detail = value["detail"].as_str().unwrap_or_default();
                     value["detail"] = json!(format!("{} · {detail}", response.server));
                     if !items.iter().any(|v: &Value| {
@@ -213,6 +316,15 @@ impl Hub {
                         d
                     })
                     .collect::<Vec<_>>()
+            })
+            .filter(|d| {
+                !(d["source"] == "Phpactor"
+                    && d["code"] == "worse.missing_member_magic"
+                    && self.known_scope_diagnostics.lock().unwrap().contains(&(
+                        document.path.clone(),
+                        document.version.0,
+                        d["range"].to_string(),
+                    )))
             })
             .collect()
     }

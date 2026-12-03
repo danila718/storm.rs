@@ -6,6 +6,16 @@ use storm_core::{CommandId, Settings};
 actions!(
     storm,
     [
+        GoToDefinition,
+        FindReferences,
+        SignatureHelp,
+        DocumentSymbols,
+        WorkspaceSymbols,
+        RenameSymbol,
+        CodeActions,
+        ShowProblems,
+        UndoWorkspaceEdit,
+        StopLanguageServers,
         NewFile,
         RenameFile,
         CloseTab,
@@ -39,6 +49,16 @@ actions!(
 
 pub fn action(command: CommandId) -> Box<dyn Action> {
     match command {
+        CommandId::GoToDefinition => Box::new(GoToDefinition),
+        CommandId::FindReferences => Box::new(FindReferences),
+        CommandId::SignatureHelp => Box::new(SignatureHelp),
+        CommandId::DocumentSymbols => Box::new(DocumentSymbols),
+        CommandId::WorkspaceSymbols => Box::new(WorkspaceSymbols),
+        CommandId::RenameSymbol => Box::new(RenameSymbol),
+        CommandId::CodeActions => Box::new(CodeActions),
+        CommandId::ShowProblems => Box::new(ShowProblems),
+        CommandId::UndoWorkspaceEdit => Box::new(UndoWorkspaceEdit),
+
         CommandId::NewFile => Box::new(NewFile),
         CommandId::RenameFile => Box::new(RenameFile),
         CommandId::CloseTab => Box::new(CloseTab),
@@ -53,6 +73,7 @@ pub fn action(command: CommandId) -> Box<dyn Action> {
         CommandId::OpenFile => Box::new(OpenFile),
         CommandId::SaveFile => Box::new(SaveFile),
         CommandId::StartTools => Box::new(StartTools),
+        CommandId::StopLanguageServers => Box::new(StopLanguageServers),
         CommandId::RefreshGit => Box::new(RefreshGit),
         CommandId::RestartTerminal => Box::new(RestartTerminal),
         CommandId::PreviousTerminal => Box::new(PreviousTerminal),
@@ -90,7 +111,14 @@ pub fn bind(settings: &Settings, cx: &mut App) -> Result<()> {
                 settings.shortcut(command),
                 action(command),
                 // Terminal programs own F2 and Ctrl+Alt+Space while focused.
-                if matches!(command, CommandId::RenameFile | CommandId::Complete) {
+                if matches!(
+                    command,
+                    CommandId::RenameFile
+                        | CommandId::Complete
+                        | CommandId::GoToDefinition
+                        | CommandId::FindReferences
+                        | CommandId::RenameSymbol
+                ) {
                     Some(std::rc::Rc::new(KeyBindingContextPredicate::parse(
                         "!Terminal",
                     )?))
@@ -109,6 +137,15 @@ pub fn bind(settings: &Settings, cx: &mut App) -> Result<()> {
         CommandId::SearchProject,
         CommandId::FindInFile,
         CommandId::ReplaceInFile,
+        CommandId::GoToDefinition,
+        CommandId::FindReferences,
+        CommandId::SignatureHelp,
+        CommandId::DocumentSymbols,
+        CommandId::WorkspaceSymbols,
+        CommandId::RenameSymbol,
+        CommandId::CodeActions,
+        CommandId::ShowProblems,
+        CommandId::UndoWorkspaceEdit,
     ] {
         bindings.push(KeyBinding::load(
             settings.shortcut(command),
@@ -148,6 +185,15 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
             });
         }};
     }
+    handle!(GoToDefinition, GoToDefinition);
+    handle!(FindReferences, FindReferences);
+    handle!(SignatureHelp, SignatureHelp);
+    handle!(DocumentSymbols, DocumentSymbols);
+    handle!(WorkspaceSymbols, WorkspaceSymbols);
+    handle!(RenameSymbol, RenameSymbol);
+    handle!(CodeActions, CodeActions);
+    handle!(ShowProblems, ShowProblems);
+    handle!(UndoWorkspaceEdit, UndoWorkspaceEdit);
     handle!(NewFile, NewFile);
     handle!(RenameFile, RenameFile);
     handle!(CloseTab, CloseTab);
@@ -162,6 +208,7 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
     handle!(OpenFile, OpenFile);
     handle!(SaveFile, SaveFile);
     handle!(StartTools, StartTools);
+    handle!(StopLanguageServers, StopLanguageServers);
     handle!(RefreshGit, RefreshGit);
     handle!(RestartTerminal, RestartTerminal);
     handle!(PreviousTerminal, PreviousTerminal);
@@ -184,6 +231,21 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
                 MenuItem::action("Switch Theme", ToggleTheme),
                 MenuItem::separator(),
                 MenuItem::action("Quit storm.rs", Quit),
+            ],
+        },
+        Menu {
+            name: "Code".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("Go to definition", GoToDefinition),
+                MenuItem::action("Find references", FindReferences),
+                MenuItem::action("Show signature help", SignatureHelp),
+                MenuItem::action("Document symbols", DocumentSymbols),
+                MenuItem::action("Workspace symbols", WorkspaceSymbols),
+                MenuItem::action("Rename symbol…", RenameSymbol),
+                MenuItem::action("Code actions…", CodeActions),
+                MenuItem::action("Show diagnostics", ShowProblems),
+                MenuItem::action("Undo workspace edit", UndoWorkspaceEdit),
             ],
         },
         Menu {

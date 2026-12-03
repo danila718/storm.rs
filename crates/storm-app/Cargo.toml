@@ -10,6 +10,7 @@ name = "storm"
 path = "src/main.rs"
 
 [dependencies]
+url.workspace = true
 async-channel.workspace = true
 storm-core.workspace = true
 storm-platform.workspace = true

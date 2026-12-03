@@ -21,6 +21,17 @@ pub enum BottomPanel {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommandId {
+    StopLanguageServers,
+    GoToDefinition,
+    FindReferences,
+    SignatureHelp,
+    DocumentSymbols,
+    WorkspaceSymbols,
+    RenameSymbol,
+    CodeActions,
+    ShowProblems,
+    UndoWorkspaceEdit,
+
     NewFile,
     RenameFile,
     CloseTab,
@@ -52,7 +63,17 @@ pub enum CommandId {
 }
 
 impl CommandId {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 38] = [
+        Self::StopLanguageServers,
+        Self::GoToDefinition,
+        Self::FindReferences,
+        Self::SignatureHelp,
+        Self::DocumentSymbols,
+        Self::WorkspaceSymbols,
+        Self::RenameSymbol,
+        Self::CodeActions,
+        Self::ShowProblems,
+        Self::UndoWorkspaceEdit,
         Self::NewFile,
         Self::RenameFile,
         Self::CloseTab,
@@ -85,6 +106,16 @@ impl CommandId {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::GoToDefinition => "Go to definition",
+            Self::FindReferences => "Find references",
+            Self::SignatureHelp => "Show signature help",
+            Self::DocumentSymbols => "Document symbols",
+            Self::WorkspaceSymbols => "Workspace symbols",
+            Self::RenameSymbol => "Rename symbol…",
+            Self::CodeActions => "Code actions…",
+            Self::ShowProblems => "Show diagnostics",
+            Self::UndoWorkspaceEdit => "Undo workspace edit",
+
             Self::NewFile => "New file…",
             Self::RenameFile => "Rename current file…",
             Self::CloseTab => "Close current tab",
@@ -95,10 +126,11 @@ impl CommandId {
             Self::SaveAll => "Save all documents",
             Self::FindInFile => "Find in current file",
             Self::ReplaceInFile => "Replace in current file",
-            Self::Complete => "Complete PHP code",
+            Self::Complete => "Complete code",
             Self::OpenFile => "Quick open file…",
             Self::SaveFile => "Save file",
             Self::StartTools => "Trust project and start tools",
+            Self::StopLanguageServers => "Stop language servers",
             Self::RefreshGit => "Refresh Git",
             Self::RestartTerminal => "Restart terminal",
             Self::NewTerminal => "New terminal",
@@ -118,6 +150,16 @@ impl CommandId {
 
     pub fn default_shortcut(self) -> &'static str {
         match self {
+            Self::GoToDefinition => "f12",
+            Self::FindReferences => "shift-f12",
+            Self::SignatureHelp => "cmd-shift-space",
+            Self::DocumentSymbols => "cmd-shift-.",
+            Self::WorkspaceSymbols => "cmd-t",
+            Self::RenameSymbol => "shift-f2",
+            Self::CodeActions => "cmd-.",
+            Self::ShowProblems => "cmd-shift-m",
+            Self::UndoWorkspaceEdit => "cmd-alt-z",
+
             Self::NewFile => "cmd-n",
             Self::RenameFile => "f2",
             Self::CloseTab => "cmd-w",
@@ -132,6 +174,7 @@ impl CommandId {
             Self::OpenFile => "cmd-p",
             Self::SaveFile => "cmd-s",
             Self::StartTools => "cmd-alt-r",
+            Self::StopLanguageServers => "cmd-alt-shift-r",
             Self::RefreshGit => "cmd-alt-g",
             Self::RestartTerminal => "cmd-alt-backspace",
             Self::NewTerminal => "cmd-shift-t",
@@ -155,6 +198,7 @@ impl CommandId {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub php_executable: Option<std::path::PathBuf>,
+    pub laravel_lsp_executable: Option<std::path::PathBuf>,
     pub phpactor_executable: Option<std::path::PathBuf>,
     pub schema_version: u32,
     pub theme: ThemePreference,
@@ -172,6 +216,7 @@ impl Default for Settings {
         Self {
             php_executable: None,
             phpactor_executable: None,
+            laravel_lsp_executable: None,
             schema_version: 1,
             theme: ThemePreference::Dark,
             font_size: 14,

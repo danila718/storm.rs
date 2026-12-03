@@ -1,6 +1,7 @@
 //! Stdio LSP transport. Blocking work belongs on a background executor.
 mod edits;
 mod hub;
+mod laravel;
 use anyhow::{Context, Result, bail, ensure};
 pub use edits::*;
 pub use hub::*;
@@ -26,7 +27,10 @@ struct Shared {
     input: mpsc::SyncSender<Vec<u8>>,
     pending: Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
     documents: Mutex<HashMap<String, DocumentSnapshot>>,
+    latest_versions:
+        Mutex<HashMap<std::path::PathBuf, (storm_core::DocumentId, storm_core::DocumentVersion)>>,
     diagnostics: Mutex<HashMap<String, Value>>,
+    captured_edits: Mutex<Option<Vec<Value>>>,
     alive: AtomicBool,
 }
 struct Process(Option<Child>);
@@ -42,10 +46,12 @@ impl Drop for Process {
 }
 struct Inner {
     shared: Arc<Shared>,
-    _process: Process,
+    _process: Mutex<Process>,
     next_id: AtomicU64,
     incremental: AtomicBool,
+    phpactor_compat: AtomicBool,
     capabilities: Mutex<Value>,
+    command_gate: Mutex<()>,
 }
 #[derive(Clone)]
 pub struct Client(Arc<Inner>);
@@ -59,7 +65,9 @@ impl Client {
             Command::new(phpactor)
         };
         command.arg("language-server");
-        Self::spawn(root, command, json!({}))
+        let client = Self::spawn(root, command, json!({}))?;
+        client.0.phpactor_compat.store(true, Ordering::Release);
+        Ok(client)
     }
     /// Call only after project trust, on a background executor.
     pub fn spawn(root: &Path, mut command: Command, initialization_options: Value) -> Result<Self> {
@@ -79,7 +87,9 @@ impl Client {
             input: input_tx,
             pending: Mutex::new(HashMap::new()),
             documents: Mutex::new(HashMap::new()),
+            latest_versions: Mutex::new(HashMap::new()),
             diagnostics: Mutex::new(HashMap::new()),
+            captured_edits: Mutex::new(None),
             alive: AtomicBool::new(true),
         });
         let writer_shared = Arc::downgrade(&shared);
@@ -124,10 +134,12 @@ impl Client {
         })?;
         let client = Self(Arc::new(Inner {
             shared,
-            _process: process,
+            _process: Mutex::new(process),
             next_id: AtomicU64::new(1),
             incremental: AtomicBool::new(false),
+            phpactor_compat: AtomicBool::new(false),
             capabilities: Mutex::new(Value::Null),
+            command_gate: Mutex::new(()),
         }));
         let uri = file_uri(root)?;
         let result = client.request("initialize", json!({
@@ -168,6 +180,49 @@ impl Client {
         client.notify("initialized", json!({}))?;
         Ok(client)
     }
+
+    /// User-selected Phpactor transformations return an applyEdit request. Capture
+    /// it, decline immediate application, and let the host preview it normally.
+    pub fn command_edit(&self, command: Value) -> Result<Value> {
+        ensure!(
+            self.0.phpactor_compat.load(Ordering::Acquire) && command["command"] == "transform",
+            "This server command has no preview adapter"
+        );
+        ensure!(
+            self.0.capabilities.lock().unwrap()["executeCommandProvider"]["commands"]
+                .as_array()
+                .is_some_and(|commands| commands.iter().any(|c| c == "transform")),
+            "Server does not advertise transform"
+        );
+        let _guard = self.0.command_gate.lock().unwrap();
+        *self.0.shared.captured_edits.lock().unwrap() = Some(Vec::new());
+        let result = self.request("workspace/executeCommand", command);
+        let mut edits = self
+            .0
+            .shared
+            .captured_edits
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_default();
+        if edits.is_empty() {
+            result?;
+            bail!("Command did not return a previewable edit");
+        }
+        ensure!(
+            edits.len() == 1,
+            "Command returned multiple dependent edits"
+        );
+        let mut edit = edits.remove(0);
+        normalize_phpactor_closed_versions(&mut edit, &self.0.shared.documents.lock().unwrap());
+        Ok(edit)
+    }
+    pub fn stop(&self) {
+        let _ = self.notify("exit", json!({}));
+        self.0.shared.alive.store(false, Ordering::Release);
+        let process = std::mem::replace(&mut *self.0._process.lock().unwrap(), Process(None));
+        drop(process);
+    }
     pub fn is_alive(&self) -> bool {
         self.0.shared.alive.load(Ordering::Acquire)
     }
@@ -187,10 +242,50 @@ impl Client {
         let caps = self.0.capabilities.lock().unwrap();
         !caps[key].is_null() && caps[key] != false
     }
+    /// Metadata-only invalidation is safe on the UI thread; blocked requests
+    /// stop without waiting for the background synchronization queue.
+    pub fn invalidate(
+        &self,
+        path: &Path,
+        id: storm_core::DocumentId,
+        version: storm_core::DocumentVersion,
+    ) {
+        self.0
+            .shared
+            .latest_versions
+            .lock()
+            .unwrap()
+            .entry(path.to_path_buf())
+            .and_modify(|current| {
+                if id.0 > current.0.0 || (id == current.0 && version > current.1) {
+                    *current = (id, version);
+                }
+            })
+            .or_insert((id, version));
+    }
+    fn current_version(&self, doc: &DocumentSnapshot) -> bool {
+        self.0
+            .shared
+            .latest_versions
+            .lock()
+            .unwrap()
+            .get(&doc.path)
+            .is_none_or(|(id, version)| {
+                id.0 < doc.id.0 || (*id == doc.id && *version <= doc.version)
+            })
+    }
     pub fn sync(&self, document: &DocumentSnapshot) -> Result<()> {
         ensure!(self.is_alive(), "Language server is not running");
+        ensure!(self.current_version(document), "Obsolete document revision");
         let uri = file_uri(&document.path)?;
         let mut docs = self.0.shared.documents.lock().unwrap();
+        if docs
+            .get(&uri)
+            .is_some_and(|previous| previous.id != document.id)
+        {
+            self.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
+            docs.remove(&uri);
+        }
         if let Some(previous) = docs.get(&uri) {
             ensure!(
                 document.id != previous.id || document.version >= previous.version,
@@ -214,9 +309,16 @@ impl Client {
         }
         self.0.shared.diagnostics.lock().unwrap().remove(&uri);
         docs.insert(uri, document.clone());
+        self.invalidate(&document.path, document.id, document.version);
         Ok(())
     }
     pub fn close_except(&self, paths: &[std::path::PathBuf]) {
+        self.0
+            .shared
+            .latest_versions
+            .lock()
+            .unwrap()
+            .retain(|path, _| paths.contains(path));
         let mut docs = self.0.shared.documents.lock().unwrap();
         docs.retain(|uri, doc| {
             if paths.contains(&doc.path) {
@@ -283,6 +385,7 @@ impl Client {
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
                 if let Some(doc) = document {
+                    ensure!(self.current_version(doc), "Obsolete document revision");
                     let docs = self.0.shared.documents.lock().unwrap();
                     ensure!(
                         docs.get(&file_uri(&doc.path)?).is_some_and(
@@ -294,7 +397,29 @@ impl Client {
                 ensure!(self.is_alive(), "Language server stopped");
                 ensure!(Instant::now() < deadline, "LSP request timed out: {method}");
                 match receiver.recv_timeout(Duration::from_millis(25)) {
-                    Ok(Ok(value)) => return Ok(value),
+                    Ok(Ok(mut value)) => {
+                        if let Some(doc) = document {
+                            ensure!(self.current_version(doc), "Obsolete document revision");
+                            ensure!(
+                                self.0
+                                    .shared
+                                    .documents
+                                    .lock()
+                                    .unwrap()
+                                    .get(&file_uri(&doc.path)?)
+                                    .is_some_and(|current| current.id == doc.id
+                                        && current.version == doc.version),
+                                "Obsolete language response"
+                            );
+                        }
+                        if self.0.phpactor_compat.load(Ordering::Acquire) {
+                            normalize_phpactor_closed_versions(
+                                &mut value,
+                                &self.0.shared.documents.lock().unwrap(),
+                            );
+                        }
+                        return Ok(value);
+                    }
                     Ok(Err(error)) => bail!("{error}"),
                     Err(mpsc::RecvTimeoutError::Disconnected) => bail!("Server disconnected"),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -308,6 +433,35 @@ impl Client {
         result
     }
 }
+// Phpactor represents unopened disk files with version 0 instead of JSON null.
+// Never weaken version validation for any URI that the client has opened.
+fn normalize_phpactor_closed_versions(
+    value: &mut Value,
+    documents: &HashMap<String, DocumentSnapshot>,
+) {
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                normalize_phpactor_closed_versions(value, documents);
+            }
+        }
+        Value::Object(object) => {
+            if let Some(document) = object.get_mut("textDocument")
+                && document["version"] == 0
+                && document["uri"]
+                    .as_str()
+                    .is_some_and(|uri| !documents.contains_key(uri))
+            {
+                document["version"] = Value::Null;
+            }
+            for value in object.values_mut() {
+                normalize_phpactor_closed_versions(value, documents);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn send(shared: &Shared, value: &Value) -> Result<()> {
     shared
         .input
@@ -328,7 +482,12 @@ fn read_loop(mut reader: impl BufRead, shared: &Shared) -> Result<()> {
                         json!({"jsonrpc":"2.0","id":id,"result":null})
                     }
                     "workspace/applyEdit" => {
-                        json!({"jsonrpc":"2.0","id":id,"result":{"applied":false,"failureReason":"Use a code action returning an edit for preview"}})
+                        if let Some(edits) = shared.captured_edits.lock().unwrap().as_mut()
+                            && edits.len() < 2
+                        {
+                            edits.push(value["params"]["edit"].clone());
+                        }
+                        json!({"jsonrpc":"2.0","id":id,"result":{"applied":false,"failureReason":"Captured for user preview; no changes applied yet"}})
                     }
                     _ => {
                         json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unsupported client request"}})

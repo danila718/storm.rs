@@ -1,6 +1,6 @@
 # storm.rs
 
-Нативная IDE на Rust с GPUI и GPUI Kit. Реализованы первые четыре этапа для macOS: проект и редактор с восстановлением документов, дополнение PHP через Phpactor, PTY-терминал и Git status/diff в одном окне.
+Нативная IDE на Rust с GPUI и GPUI Kit. Реализованы первые пять этапов для macOS: проект и редактор с восстановлением документов, языковые сервисы PHP/Laravel, PTY-терминал и Git status/diff в одном окне.
 
 ## Репозиторий и коммиты
 
@@ -38,13 +38,14 @@ GPUI Kit 0.12.0 подключает GPUI 0.3.15 и включает `runtime_sh
 - Создание и переименование файлов без перезаписи существующих; родительский каталог должен существовать.
 - Атомарное сохранение с проверкой baseline, watcher, автоматическая загрузка чистых внешних правок через undo и явное разрешение конфликтов.
 - Восстановление проекта, вкладок, групп, их размеров, курсоров и несохранённых черновиков после перезапуска или аварии.
-- Семантическое дополнение PHP через настоящий Phpactor; ручной вызов и автоматическое дополнение при вводе.
+- Phpactor и Laravel LSP одновременно: дополнение, hover, определения, ссылки, сигнатуры, символы, диагностика и code actions.
+- Переименование переменных/членов PHP с предпросмотром нескольких файлов и общей отменой; подсветка Blade с HTML/PHP-injections.
 - До 8 независимых PTY-сессий: вкладки, cwd проекта, ANSI/truecolor, Unicode, выделение, clipboard, нативный ввод, мышь TUI, resize и история после выхода.
 - Git status и diff выбранного файла; обновление после сохранения и каждые три секунды.
 
 Откройте проект через Cmd+O, затем файл из дерева или через Cmd+P. Для shell, Git и языкового сервера нажмите **Trust project & start tools**. Открытие и восстановление проекта сами по себе инструменты не запускают.
 
-Следующий этап — PHP и Laravel: общий LSP-клиент, диагностика и навигация (5). Stage/commit/ветки относятся к этапу 6.
+Следующий этап — Git (6): stage/unstage, commit и ветки через GUI.
 
 По умолчанию редактор один. **Split editor** включает разделение; **Merge editors** (Cmd+Alt+1, также View → Merge editors) собирает все вкладки в одной области, сохраняя активный документ, текст и undo. Выбранный режим сохраняется между запусками. При закрытии последней вкладки одной из двух областей пустая область убирается автоматически.
 
@@ -54,27 +55,37 @@ GPUI Kit 0.12.0 подключает GPUI 0.3.15 и включает `runtime_sh
 
 Индекс исключает `.git`, `.local`, `target`, `vendor`, `node_modules`, symlink и пути из `.gitignore`. Открыть игнорируемый файл внутри проекта можно через Cmd+Shift+O. Поиск учитывает регистр; пределы — 100000 записей индекса и 1000 совпадений, с индикацией усечения. Открытых документов может быть до 256, файл recovery — до 128 MiB. Размеры и ошибки ограничений показываются в интерфейсе.
 
-## PHP и Phpactor
+## PHP и Laravel
 
 Для установки закреплённой версии сервера в проект:
 
 ```sh
 python3 scripts/install_phpactor.py
+python3 scripts/install_laravel_lsp.py
 ```
 
-Скрипт загружает официальный Phpactor 2026.11.22.0 и проверяет SHA256. Файл остаётся в игнорируемой `.local/tools/phpactor.phar`. PHP нужен отдельно; для этой машины установлен Homebrew `php@8.5` (8.5.13). Node.js и Composer для PHAR не нужны.
+Скрипты загружают официальные Phpactor 2026.11.22.0 и Laravel LSP v0.0.32 с проверкой SHA256 в игнорируемую `.local/tools/`. PHP нужен отдельно; для этой машины установлен Homebrew `php@8.5` (8.5.13). Node.js и Composer для PHAR не нужны.
 
 Пример запуска с путями:
 
 ```sh
 STORM_PHP=/opt/homebrew/opt/php@8.5/bin/php \
 STORM_PHPACTOR="$PWD/.local/tools/phpactor.phar" \
+STORM_LARAVEL_LSP="$PWD/.local/tools/laravel-lsp.phar" \
 cargo run --locked -- /absolute/path/to/project
 ```
 
-Пути также можно задать в JSON-настройках полями `php_executable` и `phpactor_executable`. Настройки имеют приоритет над окружением; без них используются `php` и `phpactor` из PATH. Команда **Restart Phpactor** повторно подключает сервер, не перезапуская работающий терминал.
+Пути также можно задать в JSON-настройках полями `php_executable`, `phpactor_executable`, `laravel_lsp_executable`. Настройки имеют приоритет над окружением; без них используются `php`, `phpactor`, `laravel-lsp` из PATH. Команда **Restart language servers** повторно подключает серверы, сохраняя работающий терминал.
 
-Дополнение вызывается через **Complete** или Ctrl+Alt+Space. Прототип поддерживает обычные completion edits одного документа; snippets, auto-import с дополнительными правками и completion resolve оставлены этапу 5. Семантика Laravel пока не подключена.
+Дополнение вызывается через **Complete** или Ctrl+Alt+Space. Laravel LSP подключается в проекте с `artisan`; для анализа ему нужны установленные PHP-зависимости проекта (`vendor`). Проверены `route()`, `view()`, `config()`, переводы, Blade-компоненты и отношения Eloquent. Генерация Pest/helper-файлов выключена.
+
+В меню **Code** и палитре доступны F12 (определение), Shift+F12 (ссылки), Cmd+Shift+Space (сигнатура), Cmd+Shift+. (символы документа), Cmd+T (символы проекта), Shift+F2 (переименование символа), Cmd+. (code actions), Cmd+Shift+M (диагностика). Hover показывается при наведении. F2 по-прежнему переименовывает файл.
+
+Rename и поддерживаемые code actions открывают предпросмотр. **Apply changes** меняет буферы; Cmd+Alt+S сохраняет файлы существующим механизмом проверки конфликтов. Cmd+Alt+Z отменяет последнюю многофайловую операцию, если её файлы после применения не изменились и остаются открыты. История общей отмены живёт до закрытия проекта/приложения. Stop language servers (Cmd+Alt+Shift+R) останавливает только языковые сервисы.
+
+Дополнение с переданными сервером import edits перед основным текстом применяется и отменяется одной операцией. Snippets и отложенный `completionItem/resolve` пока не поддерживаются; эта возможность не объявляется серверу. Произвольные server commands, переименование файлов/классов/namespace через нестандартный RPC, resource operations в WorkspaceEdit и изменения вне проекта не входят в этот этап. Из команд Phpactor поддержан проверенный `transform`: серверный `workspace/applyEdit` перехватывается для предпросмотра.
+
+Для локальных scopes есть статический адаптер Storm: модели в `app/Models`, непосредственно наследующие Eloquent Model или стандартный Authenticatable, методы `scopeName` / атрибут `#[Scope]`, вызовы `Model::name()` и `Model::query()->name()` с учётом обычных `use`/alias. Он работает без helper-файлов. Сложные цепочки builder, scopes из traits и произвольная иерархия моделей остаются ограничением. Предупреждение Phpactor о неизвестном методе Builder скрывается только при найденном объявлении scope; остальные ошибки сохраняются.
 
 Терминал: **+ New** / Cmd+Shift+T открывает сессию в корне проекта. Cmd+C копирует выделенный текст, Cmd+V вставляет до 1 MiB с поддержкой bracketed paste, Ctrl+C прерывает foreground-команду. Двойной щелчок выделяет слово, тройной — строку, Alt+drag — прямоугольник; Shift включает выделение/прокрутку, когда программа перехватывает мышь. Shift+PageUp/PageDown листает историю, Shift+Home/End переходит к её началу/концу. История ограничена 5000 строками.
 
@@ -100,7 +111,7 @@ Git: два символа перед путём обозначают index/work
 | Сохранить все документы | Cmd+Alt+S |
 | Сохранить | Cmd+S |
 | Дополнить PHP | Ctrl+Alt+Space |
-| Доверить проекту запуск инструментов / перезапустить Phpactor | Cmd+Alt+R |
+| Доверить проекту запуск инструментов / перезапустить языковые серверы | Cmd+Alt+R |
 | Обновить Git | Cmd+Alt+G |
 | Новая сессия терминала | Cmd+Shift+T |
 | Закрыть сессию терминала | Cmd+Shift+W |
@@ -174,7 +185,7 @@ open .local/Storm.app
 | `storm-platform` | Системные каталоги, настройки, ограниченный захват subprocess |
 | `storm-project` | Файловые операции, индекс, поиск, watcher и атомарные сессии |
 | `storm-editor` | Документ и адаптер GPUI Kit Editor |
-| `storm-lsp` | Stdio JSON-RPC, Phpactor и completion |
+| `storm-lsp` | Stdio JSON-RPC, PHP/Laravel, UTF-16, WorkspaceEdit |
 | `storm-terminal` | PTY, оболочка, alacritty_terminal, ограниченные очереди |
 | `storm-git` | Read-only status/diff через системный Git |
 
@@ -207,7 +218,9 @@ STORM_LAZYGIT="$PWD/.local/tools/lazygit" \
 cargo test --locked -p storm-terminal lazygit_uses -- --ignored
 ```
 
-Обычный CI не требует установленного Phpactor или LazyGit. Workflow запускается на push и pull request; результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
+Совместная проверка Phpactor и Laravel LSP описана в [тестовом Laravel-проекте](fixtures/laravel/README.md): дополнение, навигация, диагностика, переименование и code actions проверяются на настоящих серверах.
+
+Обычный CI не требует установленного Phpactor, Laravel LSP или LazyGit. Workflow запускается на push и pull request; результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
 
 ## План и решения
 
@@ -221,3 +234,6 @@ cargo test --locked -p storm-terminal lazygit_uses -- --ignored
 
 - [ADR-0004: терминальные сессии](.ai/adr/0004-terminal-sessions.md).
 - [Результаты четвёртого этапа](.ai/plans/0005-terminal.md).
+
+- [ADR-0005: PHP и Laravel](.ai/adr/0005-language-services.md).
+- [Результаты пятого этапа](.ai/plans/0006-php-laravel.md).

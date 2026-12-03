@@ -17,7 +17,7 @@ use storm_core::{DocumentId, DocumentSnapshot, DocumentVersion};
 
 pub struct PhpCompletion {
     pub buffer: WeakEntity<EditorState>,
-    pub client: storm_lsp::Client,
+    pub client: storm_lsp::Hub,
     pub id: DocumentId,
     pub path: PathBuf,
     pub version: Arc<AtomicU64>,
@@ -75,9 +75,11 @@ impl CompletionProvider for PhpCompletion {
     }
 
     fn is_completion_trigger(&self, _: usize, text: &str, _: &mut App) -> bool {
-        text.chars()
-            .last()
-            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '$' | '_' | '>' | ':'))
+        text.chars().last().is_some_and(|c| {
+            c.is_alphanumeric()
+                || matches!(c, '$' | '_' | '>' | ':')
+                || (self.path.to_string_lossy().ends_with(".blade.php") && c == '-')
+        })
     }
 }
 
@@ -105,15 +107,8 @@ fn normalize_edits(
         CompletionResponse::Array(items) => items,
         CompletionResponse::List(list) => &mut list.items,
     };
-    // Multi-edit import completions and snippets need the stage-5 edit adapter.
-    items.retain(|item| {
-        item.insert_text_format != Some(InsertTextFormat::SNIPPET)
-            && item
-                .additional_text_edits
-                .as_ref()
-                .is_none_or(Vec::is_empty)
-    });
-    for item in items {
+    items.retain(|item| item.insert_text_format != Some(InsertTextFormat::SNIPPET));
+    for item in items.iter_mut() {
         if item.text_edit.is_none() {
             item.text_edit = Some(CompletionTextEdit::Edit(TextEdit {
                 range,
@@ -124,11 +119,149 @@ fn normalize_edits(
             }));
         }
     }
+    items.retain_mut(|item| merge_import_edits(item, text).is_ok());
     Ok(())
 }
+// Kit accepts one replacement per completion. Coalesce imports before the main
+// edit into that replacement so insertion and undo remain one transaction.
+fn merge_import_edits(item: &mut lsp_types::CompletionItem, source: &str) -> anyhow::Result<()> {
+    let Some(additional) = item.additional_text_edits.take().filter(|v| !v.is_empty()) else {
+        return Ok(());
+    };
+    let main = match item
+        .text_edit
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Missing completion edit"))?
+    {
+        CompletionTextEdit::Edit(edit) => edit,
+        CompletionTextEdit::InsertAndReplace(edit) => TextEdit {
+            range: edit.replace,
+            new_text: edit.new_text,
+        },
+    };
+    let offset =
+        |position: Position| storm_lsp::byte_offset(source, position.line, position.character);
+    let main_start = offset(main.range.start)?;
+    let end = offset(main.range.end)?;
+    anyhow::ensure!(main_start <= end, "Inverted completion range");
+    let mut edits = vec![(main_start, end, main.new_text)];
+    let mut start_position = main.range.start;
+    for edit in additional {
+        let start = offset(edit.range.start)?;
+        let end = offset(edit.range.end)?;
+        anyhow::ensure!(
+            start <= end && end <= main_start,
+            "Import edit overlaps or follows completion"
+        );
+        start_position = start_position.min(edit.range.start);
+        edits.push((start, end, edit.new_text));
+    }
+    edits.sort_by_key(|(start, end, _)| (*start, *end));
+    for pair in edits.windows(2) {
+        anyhow::ensure!(pair[0].1 <= pair[1].0, "Overlapping completion edits");
+    }
+    let start = edits[0].0;
+    let mut replacement = source[start..end].to_string();
+    for (a, b, text) in edits.into_iter().rev() {
+        replacement.replace_range(a - start..b - start, &text);
+    }
+    item.text_edit = Some(CompletionTextEdit::Edit(TextEdit {
+        range: Range::new(start_position, main.range.end),
+        new_text: replacement,
+    }));
+    Ok(())
+}
+
+impl gpui_kit::component::input::HoverProvider for PhpCompletion {
+    fn hover(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Option<lsp_types::Hover>>> {
+        let snapshot = DocumentSnapshot {
+            id: self.id,
+            path: self.path.clone(),
+            version: DocumentVersion(self.version.load(Ordering::SeqCst)),
+            text: text.to_string().into(),
+        };
+        let hub = self.client.clone();
+        let version = self.version.clone();
+        cx.background_spawn(async move {
+            let (line, character) = storm_lsp::utf16_position(&snapshot.text, offset)?;
+            let responses = hub.request(
+                &snapshot,
+                "textDocument/hover",
+                serde_json::json!({"position":{"line":line,"character":character}}),
+            );
+            if version.load(Ordering::SeqCst) != snapshot.version.0 {
+                return Ok(None);
+            }
+            let mut sections = Vec::new();
+            for response in responses {
+                if let Ok(Some(hover)) =
+                    serde_json::from_value::<Option<lsp_types::Hover>>(response.value)
+                {
+                    let text = match hover.contents {
+                        lsp_types::HoverContents::Markup(m) => m.value,
+                        lsp_types::HoverContents::Scalar(s) => marked_text(s),
+                        lsp_types::HoverContents::Array(values) => values
+                            .into_iter()
+                            .map(marked_text)
+                            .collect::<Vec<_>>()
+                            .join("\n\n"),
+                    };
+                    sections.push(format!("**{}**\n\n{text}", response.server));
+                }
+            }
+            Ok((!sections.is_empty()).then(|| lsp_types::Hover {
+                contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+                    kind: lsp_types::MarkupKind::Markdown,
+                    value: sections.join("\n\n---\n\n"),
+                }),
+                range: None,
+            }))
+        })
+    }
+}
+fn marked_text(value: lsp_types::MarkedString) -> String {
+    match value {
+        lsp_types::MarkedString::String(s) => s,
+        lsp_types::MarkedString::LanguageString(s) => {
+            format!("```{}\n{}\n```", s.language, s.value)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn import_completion_is_one_validated_unicode_edit() {
+        let source = "<?php\n// 😀\nnew Us";
+        let mut response = CompletionResponse::Array(vec![lsp_types::CompletionItem {
+            label: "User".into(),
+            additional_text_edits: Some(vec![TextEdit {
+                range: Range::new(Position::new(1, 0), Position::new(1, 0)),
+                new_text: "use App\\Models\\User;\n".into(),
+            }]),
+            ..Default::default()
+        }]);
+        normalize_edits(&mut response, source, source.len()).unwrap();
+        let CompletionResponse::Array(items) = response else {
+            panic!()
+        };
+        let Some(CompletionTextEdit::Edit(edit)) = &items[0].text_edit else {
+            panic!()
+        };
+        assert_eq!(edit.new_text, "use App\\Models\\User;\n// 😀\nnew User");
+        assert_eq!(
+            edit.range,
+            Range::new(Position::new(1, 0), Position::new(2, 6))
+        );
+        assert!(items[0].additional_text_edits.is_none());
+    }
     #[test]
     fn completion_replaces_prefix_with_utf16_range() {
         let text = "<?php\n/* 😀 */ $greeting->say";

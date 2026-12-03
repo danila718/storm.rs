@@ -1,4 +1,5 @@
 mod documents;
+mod language;
 mod project_tree;
 mod project_ui;
 
@@ -45,7 +46,10 @@ pub struct Workspace {
     path_input: Entity<component::input::InputState>,
     terminal: Option<Entity<crate::terminal_panel::TerminalPanel>>,
     git: Option<Entity<crate::git_view::GitView>>,
-    lsp: Option<storm_lsp::Client>,
+    lsp: Option<storm_lsp::Hub>,
+    language_poll: Option<Task<()>>,
+    language_generation: u64,
+    workspace_undo: Option<storm_lsp::EditPlan>,
     generation: u64,
     trusted: bool,
     saving: bool,
@@ -108,6 +112,9 @@ impl Workspace {
             terminal: None,
             git: None,
             lsp: None,
+            language_poll: None,
+            language_generation: 0,
+            workspace_undo: None,
             generation: 0,
             trusted: false,
             saving: false,
@@ -148,6 +155,42 @@ impl Workspace {
             return;
         }
         match command {
+            CommandId::GoToDefinition => {
+                self.language_command(command, window, cx);
+                return;
+            }
+            CommandId::FindReferences => {
+                self.language_command(command, window, cx);
+                return;
+            }
+            CommandId::SignatureHelp => {
+                self.language_command(command, window, cx);
+                return;
+            }
+            CommandId::DocumentSymbols => {
+                self.language_command(command, window, cx);
+                return;
+            }
+            CommandId::WorkspaceSymbols => {
+                self.language_command(command, window, cx);
+                return;
+            }
+            CommandId::RenameSymbol => {
+                self.language_command(command, window, cx);
+                return;
+            }
+            CommandId::CodeActions => {
+                self.language_command(command, window, cx);
+                return;
+            }
+            CommandId::ShowProblems => {
+                self.language_command(command, window, cx);
+                return;
+            }
+            CommandId::UndoWorkspaceEdit => {
+                self.language_command(command, window, cx);
+                return;
+            }
             CommandId::FindInFile | CommandId::ReplaceInFile => {
                 if let Some(document) = &self.document {
                     document.update(cx, |doc, cx| doc.focus(window, cx));
@@ -207,6 +250,10 @@ impl Workspace {
             }
             CommandId::SaveFile => {
                 self.save_file(window, cx);
+                return;
+            }
+            CommandId::StopLanguageServers => {
+                self.stop_language_servers(cx);
                 return;
             }
             CommandId::StartTools => {
@@ -436,16 +483,17 @@ impl Workspace {
                 let document = &tab.document;
                 document.update(cx, |doc, cx| {
                     if doc.path.extension().is_some_and(|ext| ext == "php") {
-                        doc.completions(
-                            std::rc::Rc::new(crate::completion::PhpCompletion {
-                                buffer: doc.buffer.downgrade(),
-                                client: client.clone(),
-                                id: doc.id,
-                                path: doc.path.clone(),
-                                version: doc.version.clone(),
-                            }),
-                            cx,
-                        );
+                        let provider = std::rc::Rc::new(crate::completion::PhpCompletion {
+                            buffer: doc.buffer.downgrade(),
+                            client: client.clone(),
+                            id: doc.id,
+                            path: doc.path.clone(),
+                            version: doc.version.clone(),
+                        });
+                        doc.completions(provider.clone(), cx);
+                        doc.buffer.update(cx, |state, _| {
+                            state.lsp_mut().hover_provider = Some(provider)
+                        });
                     }
                 });
             }
@@ -461,9 +509,11 @@ impl Workspace {
             cx.notify();
             return;
         };
+        let root = project.root.clone();
+        self.stop_language_servers(cx);
         self.trusted = true;
         self.starting_tools = true;
-        let root = project.root.clone();
+        let language_generation = self.language_generation;
         let generation = self.generation;
         if self.git.is_none() {
             self.git = Some(cx.new(|cx| crate::git_view::GitView::new(root.clone(), window, cx)));
@@ -474,7 +524,7 @@ impl Workspace {
             );
         }
         let settings = self.settings.clone();
-        self.status = "Starting Phpactor…".into();
+        self.status = "Starting language servers…".into();
         cx.notify();
         let work = cx.background_spawn(async move {
             let php = settings
@@ -485,23 +535,24 @@ impl Workspace {
                 .phpactor_executable
                 .or_else(|| std::env::var_os("STORM_PHPACTOR").map(Into::into))
                 .unwrap_or_else(|| "phpactor".into());
-            storm_lsp::Client::start(&root, &php, &phpactor)
+            let laravel = settings
+                .laravel_lsp_executable
+                .or_else(|| std::env::var_os("STORM_LARAVEL_LSP").map(Into::into))
+                .unwrap_or_else(|| "laravel-lsp".into());
+            storm_lsp::Hub::start(&root, &php, &phpactor, &laravel)
         });
         cx.spawn(async move |owner, cx| {
             let result = work.await;
             let _ = owner.update(cx, |this, cx| {
-                if generation != this.generation {
+                if generation != this.generation || language_generation != this.language_generation
+                {
                     return;
                 }
                 this.starting_tools = false;
-                match result {
-                    Ok(client) => {
-                        this.lsp = Some(client);
-                        this.attach_completion(cx);
-                        this.status = "Phpactor ready · Ctrl+Alt+Space for completion".into();
-                    }
-                    Err(error) => this.status = format!("Phpactor: {error:#}").into(),
-                }
+                this.status = result.summary().into();
+                this.lsp = Some(result);
+                this.attach_completion(cx);
+                this.poll_language(cx);
                 cx.notify();
             });
         })
@@ -706,18 +757,33 @@ impl Render for Workspace {
                     .child(Self::command_button(
                         "start-tools",
                         if self.trusted {
-                            "Restart Phpactor"
+                            "Restart language servers"
                         } else {
                             "Trust project & start tools"
                         },
                         CommandId::StartTools,
                     ))
                     .child(Label::new(
-                        if self.lsp.as_ref().is_some_and(|client| client.is_alive()) {
-                            "PHP ●"
-                        } else {
-                            "PHP ○"
-                        },
+                        self.lsp
+                            .as_ref()
+                            .map(|hub| {
+                                hub.servers
+                                    .iter()
+                                    .map(|server| {
+                                        format!(
+                                            "{} {}",
+                                            server.name,
+                                            if server.client.is_alive() {
+                                                "●"
+                                            } else {
+                                                "○"
+                                            }
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
+                            })
+                            .unwrap_or_else(|| "LSP ○".into()),
                     ))
                     .child(div().flex_1())
                     .child(Self::command_button(

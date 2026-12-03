@@ -22,6 +22,7 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    storm_editor::register_languages();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--help") {
         println!(

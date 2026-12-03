@@ -158,6 +158,8 @@ impl Workspace {
                     this.terminal = None;
                     this.git = None;
                     this.lsp = None;
+                    this.language_poll = None;
+                    this.workspace_undo = None;
                     this.trusted = false;
                     this.starting_tools = false;
                     this.project = Some(project);
@@ -433,7 +435,19 @@ impl Workspace {
         let changed = cx.subscribe_in(
             &document,
             window,
-            |this, _, _: &storm_editor::Changed, window, cx| {
+            |this, document, _: &storm_editor::Changed, window, cx| {
+                if let Some(hub) = &this.lsp {
+                    let doc = document.read(cx);
+                    for server in &hub.servers {
+                        server.client.invalidate(
+                            &doc.path,
+                            doc.id,
+                            storm_core::DocumentVersion(
+                                doc.version.load(std::sync::atomic::Ordering::SeqCst),
+                            ),
+                        );
+                    }
+                }
                 this.schedule_checkpoint(cx);
                 if this.search_mode {
                     this.run_search(window, cx);
@@ -628,6 +642,12 @@ impl Workspace {
                         match result {
                             Ok(()) => {
                                 document.update(cx, |doc, cx| doc.saved(&snapshot, cx));
+                                if let Some(hub) = &this.lsp {
+                                    let hub = hub.clone();
+                                    let saved = snapshot.clone();
+                                    cx.background_spawn(async move { hub.save(&saved) })
+                                        .detach();
+                                }
                                 if let Some(tab) =
                                     this.tabs.iter_mut().find(|t| t.document == document)
                                 {
