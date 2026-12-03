@@ -10,6 +10,7 @@ actions!(
         RenameFile,
         CloseTab,
         SplitEditor,
+        MergeEditors,
         SearchProject,
         OpenFileDialog,
         SaveAll,
@@ -38,6 +39,7 @@ pub fn action(command: CommandId) -> Box<dyn Action> {
         CommandId::RenameFile => Box::new(RenameFile),
         CommandId::CloseTab => Box::new(CloseTab),
         CommandId::SplitEditor => Box::new(SplitEditor),
+        CommandId::MergeEditors => Box::new(MergeEditors),
         CommandId::SearchProject => Box::new(SearchProject),
         CommandId::OpenFileDialog => Box::new(OpenFileDialog),
         CommandId::SaveAll => Box::new(SaveAll),
@@ -135,6 +137,7 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
     handle!(RenameFile, RenameFile);
     handle!(CloseTab, CloseTab);
     handle!(SplitEditor, SplitEditor);
+    handle!(MergeEditors, MergeEditors);
     handle!(SearchProject, SearchProject);
     handle!(OpenFileDialog, OpenFileDialog);
     handle!(SaveAll, SaveAll);
@@ -174,7 +177,6 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
                 MenuItem::action("New file…", NewFile),
                 MenuItem::action("Rename current file…", RenameFile),
                 MenuItem::action("Close current tab", CloseTab),
-                MenuItem::action("Move document to other group", SplitEditor),
                 MenuItem::action("Search in project", SearchProject),
                 MenuItem::action("Open file by path…", OpenFileDialog),
                 MenuItem::action("Save all documents", SaveAll),
@@ -187,6 +189,8 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
                 MenuItem::action("Command Palette", CommandPalette),
                 MenuItem::action("Project Sidebar", ToggleSidebar),
                 MenuItem::action("Bottom Panel", ToggleBottomPanel),
+                MenuItem::action("Split editor / move tab", SplitEditor),
+                MenuItem::action("Merge editors", MergeEditors),
                 MenuItem::separator(),
                 MenuItem::action("Terminal", ShowTerminal),
                 MenuItem::action("Git", ShowGit),

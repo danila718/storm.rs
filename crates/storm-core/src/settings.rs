@@ -25,6 +25,7 @@ pub enum CommandId {
     RenameFile,
     CloseTab,
     SplitEditor,
+    MergeEditors,
     SearchProject,
     OpenFileDialog,
     SaveAll,
@@ -47,11 +48,12 @@ pub enum CommandId {
 }
 
 impl CommandId {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::NewFile,
         Self::RenameFile,
         Self::CloseTab,
         Self::SplitEditor,
+        Self::MergeEditors,
         Self::SearchProject,
         Self::OpenFileDialog,
         Self::SaveAll,
@@ -79,6 +81,7 @@ impl CommandId {
             Self::RenameFile => "Rename current file…",
             Self::CloseTab => "Close current tab",
             Self::SplitEditor => "Move document to other group",
+            Self::MergeEditors => "Merge editors",
             Self::SearchProject => "Search in project",
             Self::OpenFileDialog => "Open file by path…",
             Self::SaveAll => "Save all documents",
@@ -107,6 +110,7 @@ impl CommandId {
             Self::RenameFile => "f2",
             Self::CloseTab => "cmd-w",
             Self::SplitEditor => "cmd-alt-2",
+            Self::MergeEditors => "cmd-alt-1",
             Self::SearchProject => "cmd-shift-f",
             Self::OpenFileDialog => "cmd-shift-o",
             Self::SaveAll => "cmd-alt-s",

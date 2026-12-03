@@ -708,6 +708,30 @@ impl Workspace {
         self.split = true;
         self.activate(document, None, window, cx);
     }
+    pub(super) fn merge_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Move the existing entities: buffers, subscriptions and undo history stay intact.
+        let current = self
+            .document
+            .clone()
+            .filter(|doc| self.tabs.iter().any(|tab| &tab.document == doc))
+            .or_else(|| self.active[0].clone())
+            .or_else(|| self.active[1].clone());
+        self.tabs.sort_by_key(|tab| tab.group);
+        for tab in &mut self.tabs {
+            tab.group = 0;
+        }
+        self.active_group = 0;
+        self.active = [current.clone(), None];
+        self.document = current;
+        self.split = false;
+        self.split_sizes = None;
+        if let Some(doc) = &self.document {
+            doc.update(cx, |doc, cx| doc.focus(window, cx));
+        }
+        self.status = "Single editor · all tabs kept".into();
+        self.checkpoint(cx);
+        cx.notify();
+    }
     fn remove_tab(
         &mut self,
         document: &Entity<Document>,
@@ -725,11 +749,13 @@ impl Workspace {
                     .map(|t| t.document.clone());
             }
         }
-        if self.tabs.iter().all(|t| t.group == 0) {
-            self.split = false;
-            self.active_group = 0;
-        }
         self.document = self.active[self.active_group].clone();
+        if self.split
+            && (self.tabs.iter().all(|t| t.group == 0) || self.tabs.iter().all(|t| t.group == 1))
+        {
+            self.merge_editors(window, cx);
+            return;
+        }
         if let Some(doc) = &self.document {
             doc.update(cx, |doc, cx| doc.focus(window, cx));
         }

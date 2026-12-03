@@ -566,7 +566,7 @@ impl Workspace {
                 .child(Label::new(if self.restoring {
                     "Restoring workspace…"
                 } else {
-                    "Open a file in this group"
+                    "Open a file to start editing"
                 }))
                 .child(
                     Button::new(("group-open", group))
@@ -605,23 +605,27 @@ impl Workspace {
                     .items_center()
                     .gap_1()
                     .px_2()
-                    .child(
-                        Button::new(("group-focus", group))
-                            .ghost()
-                            .small()
-                            .label(format!("Group {}", group + 1))
-                            .selected(group == self.active_group)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.active_group = group;
-                                this.document = this.active[group].clone();
-                                if let Some(doc) = this.document.clone() {
-                                    this.activate(doc, None, window, cx);
-                                } else {
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .child(self.group_button(group, "Move ⇄", CommandId::SplitEditor, cx))
+                    .child(self.group_button(
+                        group,
+                        if self.split {
+                            "Move tab"
+                        } else {
+                            "Split editor"
+                        },
+                        CommandId::SplitEditor,
+                        cx,
+                    ))
+                    .when(self.split, |toolbar| {
+                        toolbar.child(Self::command_button(
+                            if group == 0 {
+                                "merge-left"
+                            } else {
+                                "merge-right"
+                            },
+                            "Merge editors",
+                            CommandId::MergeEditors,
+                        ))
+                    })
                     .child(self.group_button(group, "Save", CommandId::SaveFile, cx))
                     .child(self.group_button(group, "Close", CommandId::CloseTab, cx))
                     .child(self.group_button(group, "Complete", CommandId::Complete, cx)),

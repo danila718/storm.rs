@@ -172,6 +172,10 @@ impl Workspace {
                 self.move_to_group(window, cx);
                 return;
             }
+            CommandId::MergeEditors => {
+                self.merge_editors(window, cx);
+                return;
+            }
             CommandId::SearchProject => {
                 self.search_mode = true;
                 self.settings.sidebar_visible = true;
