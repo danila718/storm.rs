@@ -89,7 +89,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || self.restoring || self.closing {
+        if self.saving || self.restoring || self.closing || self.git_mutating {
             return;
         }
         if self
@@ -157,6 +157,7 @@ impl Workspace {
                     this.search_results = Default::default();
                     this.terminal = None;
                     this.git = None;
+                    this.git_subscription = None;
                     this.lsp = None;
                     this.language_poll = None;
                     this.workspace_undo = None;
@@ -328,13 +329,15 @@ impl Workspace {
         .detach();
     }
     pub(super) fn scan_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scanning || self.saving || self.restoring || self.closing {
+        if self.scanning || self.saving || self.restoring || self.closing || self.git_mutating {
             return;
         }
         let Some(project) = &self.project else {
             return;
         };
         self.scanning = true;
+        self.disk_revision += 1;
+        let disk_revision = self.disk_revision;
         let generation = self.generation;
         let root = project.root.clone();
         let snapshots: Vec<_> = self
@@ -374,10 +377,13 @@ impl Workspace {
             let (index, files) = work.await;
             let _ = cx.update(|window, cx| {
                 owner.update(cx, |this, cx| {
-                    if this.generation != generation {
+                    if this.generation != generation || this.disk_revision != disk_revision {
                         return;
                     }
                     this.scanning = false;
+                    if this.git_mutating {
+                        return;
+                    }
                     this.index = Arc::new(index);
                     for ((document, snapshot, baseline), disk) in snapshots.into_iter().zip(files) {
                         let Some(tab) = this.tabs.iter_mut().find(|t| t.document == document)
@@ -508,7 +514,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.restoring || self.closing || self.recovery_error {
+        if self.restoring || self.closing || self.recovery_error || self.git_mutating {
             return;
         }
         if let Some(tab) = self.tabs.iter().find(|t| t.document.read(cx).path == path) {
@@ -525,7 +531,7 @@ impl Workspace {
             let result = work.await;
             let _ = cx.update(|window, cx| {
                 owner.update(cx, |this, cx| {
-                    if generation != this.generation || this.closing {
+                    if generation != this.generation || this.closing || this.git_mutating {
                         return;
                     }
                     match result {
@@ -578,7 +584,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || self.closing {
+        if self.saving || self.closing || self.git_mutating {
             return;
         }
         let Some(project) = &self.project else {
@@ -681,7 +687,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || self.restoring || self.closing {
+        if self.saving || self.restoring || self.closing || self.git_mutating {
             return;
         }
         let Some(tab) = self.tabs.iter_mut().find(|t| t.document == document) else {
@@ -797,6 +803,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.saving
+            || self.git_mutating
             || self.restoring
             || self.closing
             || !self.tabs.iter().any(|tab| tab.document == document)
@@ -825,6 +832,7 @@ impl Workspace {
             let _ = cx.update(|window, cx| {
                 owner.update(cx, |this, cx| {
                     if this.saving
+                        || this.git_mutating
                         || this.restoring
                         || this.closing
                         || this.generation != generation

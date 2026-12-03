@@ -1,4 +1,5 @@
 mod documents;
+mod git;
 mod language;
 mod project_tree;
 mod project_ui;
@@ -32,6 +33,9 @@ pub struct Workspace {
     restoring: bool,
     closing: bool,
     scanning: bool,
+    disk_revision: u64,
+    git_mutating: bool,
+    git_subscription: Option<Subscription>,
     index: std::sync::Arc<storm_project::FileIndex>,
     watcher: Option<storm_project::ProjectWatcher>,
     expanded: std::collections::BTreeSet<std::path::PathBuf>,
@@ -91,6 +95,9 @@ impl Workspace {
             restoring: false,
             closing: false,
             scanning: false,
+            disk_revision: 0,
+            git_mutating: false,
+            git_subscription: None,
             index: Default::default(),
             watcher: None,
             expanded: Default::default(),
@@ -152,7 +159,7 @@ impl Workspace {
     }
 
     pub fn dispatch(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.restoring || self.closing {
+        if self.restoring || self.closing || self.git_mutating {
             return;
         }
         match command {
@@ -322,6 +329,7 @@ impl Workspace {
             }
             CommandId::ShowGit => {
                 self.settings.bottom_panel = BottomPanel::Git;
+                self.settings.bottom_height = self.settings.bottom_height.max(400);
                 self.settings.bottom_visible = true;
             }
             CommandId::ToggleTheme => {
@@ -360,7 +368,7 @@ impl Workspace {
     }
 
     fn open_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.opening_project || self.saving {
+        if self.opening_project || self.saving || self.git_mutating {
             return;
         }
         self.opening_project = true;
@@ -412,7 +420,7 @@ impl Workspace {
         if self.recovery_error && self.tabs.is_empty() {
             return true;
         }
-        if self.saving || self.restoring || self.recovery_error {
+        if self.saving || self.restoring || self.recovery_error || self.git_mutating {
             self.status =
                 "Finish the current operation or resolve the recovery error before closing.".into();
             cx.notify();
@@ -517,7 +525,13 @@ impl Workspace {
         let language_generation = self.language_generation;
         let generation = self.generation;
         if self.git.is_none() {
-            self.git = Some(cx.new(|cx| crate::git_view::GitView::new(root.clone(), window, cx)));
+            let git = cx.new(|cx| crate::git_view::GitView::new(root.clone(), window, cx));
+            self.git_subscription = Some(cx.subscribe_in(
+                &git,
+                window,
+                |this, git, event, window, cx| this.git_event(git.clone(), event, window, cx),
+            ));
+            self.git = Some(git);
         }
         if self.terminal.is_none() {
             self.terminal = Some(

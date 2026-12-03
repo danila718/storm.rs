@@ -124,7 +124,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.project.is_none() || self.saving || self.recovery_error {
+        if self.project.is_none() || self.saving || self.recovery_error || self.git_mutating {
             return;
         }
         let document = if rename { self.document.clone() } else { None };
@@ -189,7 +189,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || self.closing {
+        if self.saving || self.closing || self.git_mutating {
             return;
         }
         let Some(project) = &self.project else {

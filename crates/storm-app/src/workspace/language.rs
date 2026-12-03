@@ -625,6 +625,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.git_mutating {
+            self.status = "Wait for the Git operation to finish".into();
+            cx.notify();
+            return;
+        }
         if self.saving || self.restoring || self.closing {
             return;
         }
