@@ -3,6 +3,7 @@ mod git;
 mod language;
 mod project_tree;
 mod project_ui;
+pub(crate) use project_tree::file_icon;
 
 use crate::commands;
 use gpui_kit::{
@@ -50,6 +51,9 @@ pub struct Workspace {
     path_input: Entity<component::input::InputState>,
     terminal: Option<Entity<crate::terminal_panel::TerminalPanel>>,
     git: Option<Entity<crate::git_view::GitView>>,
+    git_preview: Option<Entity<crate::git_view::GitPreview>>,
+    git_preview_open: bool,
+    git_preview_active: bool,
     lsp: Option<storm_lsp::Hub>,
     language_poll: Option<Task<()>>,
     language_generation: u64,
@@ -62,6 +66,7 @@ pub struct Workspace {
     writer: SettingsWriter,
     project: Option<ProjectContext>,
     focus: FocusHandle,
+    row_layout: Entity<ResizableState>,
     palette: Entity<CommandState>,
     opening_project: bool,
     save_revision: u64,
@@ -118,6 +123,9 @@ impl Workspace {
             }),
             terminal: None,
             git: None,
+            git_preview: None,
+            git_preview_open: false,
+            git_preview_active: false,
             lsp: None,
             language_poll: None,
             language_generation: 0,
@@ -130,6 +138,7 @@ impl Workspace {
             writer,
             project,
             focus,
+            row_layout: cx.new(|_| ResizableState::default()),
             palette: cx.new(|cx| CommandState::new(window, cx)),
             opening_project: false,
             save_revision: 0,
@@ -329,7 +338,7 @@ impl Workspace {
             }
             CommandId::ShowGit => {
                 self.settings.bottom_panel = BottomPanel::Git;
-                self.settings.bottom_height = self.settings.bottom_height.max(400);
+                self.settings.bottom_height = self.settings.bottom_height.max(220);
                 self.settings.bottom_visible = true;
             }
             CommandId::ToggleTheme => {
@@ -531,6 +540,7 @@ impl Workspace {
                 window,
                 |this, git, event, window, cx| this.git_event(git.clone(), event, window, cx),
             ));
+            self.git_preview = Some(cx.new(|cx| crate::git_view::GitPreview::new(git.clone(), cx)));
             self.git = Some(git);
         }
         if self.terminal.is_none() {
@@ -712,6 +722,7 @@ impl Render for Workspace {
             .child(
                 resizable_panel().child(
                     v_resizable("workspace-rows")
+                        .with_state(&self.row_layout)
                         .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
                             if let Some(height) = state.read(cx).sizes().get(1) {
                                 let height = f32::from(*height).round().clamp(120., 600.) as u16;

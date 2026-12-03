@@ -640,7 +640,8 @@ impl Workspace {
             }))
     }
     fn editor_group(&self, group: usize, cx: &mut Context<Self>) -> AnyElement {
-        let tabs: Vec<_> = self
+        let preview_active = group == 0 && self.git_preview_active;
+        let mut tabs: Vec<_> = self
             .tabs
             .iter()
             .filter(|t| t.group == group)
@@ -656,7 +657,7 @@ impl Workspace {
                         ""
                     }
                 );
-                let selected = self.active[group].as_ref() == Some(&document);
+                let selected = !preview_active && self.active[group].as_ref() == Some(&document);
                 let (icon, color) = file_icon(&doc.path, cx.theme().is_dark());
                 let close_label = format!(
                     "Close {}",
@@ -704,9 +705,63 @@ impl Workspace {
                     )
             })
             .collect();
+        if group == 0
+            && self.git_preview_open
+            && let Some(git) = &self.git
+        {
+            let (title, icon, color) = git.read(cx).preview_tab(cx.theme().is_dark());
+            tabs.push(
+                div()
+                    .id("git-preview-tab")
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .h_8()
+                    .pr_1()
+                    .border_b_2()
+                    .border_color(if preview_active {
+                        cx.theme().primary
+                    } else {
+                        transparent_black()
+                    })
+                    .when(preview_active, |tab| tab.bg(cx.theme().accent))
+                    .child(
+                        Button::new("activate-git-preview")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(icon).size_4().text_color(rgb(color)))
+                            .accessibility_label(title.clone())
+                            .tooltip(title.clone())
+                            .child(div().text_color(rgb(color)).child(title))
+                            .selected(preview_active)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.show_git_preview(window, cx)
+                                }),
+                            ),
+                    )
+                    .child(
+                        Button::new("close-git-preview")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .accessibility_label("Close Git diff")
+                            .tooltip("Close Git diff")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_git_preview(window, cx)
+                            })),
+                    ),
+            );
+        }
         let current = self.active[group].clone();
         let owner = cx.entity().downgrade();
-        let body = if let Some(document) = &current {
+        let body = if preview_active {
+            div()
+                .flex_1()
+                .min_h_0()
+                .children(self.git_preview.clone())
+                .into_any_element()
+        } else if let Some(document) = &current {
             div()
                 .flex_1()
                 .min_h_0()
@@ -755,39 +810,42 @@ impl Workspace {
                     .border_color(cx.theme().border)
                     .children(tabs),
             )
-            .child(
-                div()
-                    .h_8()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .child(self.group_button(
-                        group,
-                        if self.split {
-                            "Move tab"
-                        } else {
-                            "Split editor"
-                        },
-                        CommandId::SplitEditor,
-                        cx,
-                    ))
-                    .when(self.split, |toolbar| {
-                        toolbar.child(Self::command_button(
-                            if group == 0 {
-                                "merge-left"
+            .when(!preview_active, |pane| {
+                pane.child(
+                    div()
+                        .h_8()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .child(self.group_button(
+                            group,
+                            if self.split {
+                                "Move tab"
                             } else {
-                                "merge-right"
+                                "Split editor"
                             },
-                            "Merge editors",
-                            CommandId::MergeEditors,
+                            CommandId::SplitEditor,
+                            cx,
                         ))
-                    })
-                    .child(self.group_button(group, "Save", CommandId::SaveFile, cx))
-                    .child(self.group_button(group, "Close", CommandId::CloseTab, cx))
-                    .child(self.group_button(group, "Complete", CommandId::Complete, cx)),
-            );
-        if let Some(document) = current
+                        .when(self.split, |toolbar| {
+                            toolbar.child(Self::command_button(
+                                if group == 0 {
+                                    "merge-left"
+                                } else {
+                                    "merge-right"
+                                },
+                                "Merge editors",
+                                CommandId::MergeEditors,
+                            ))
+                        })
+                        .child(self.group_button(group, "Save", CommandId::SaveFile, cx))
+                        .child(self.group_button(group, "Close", CommandId::CloseTab, cx))
+                        .child(self.group_button(group, "Complete", CommandId::Complete, cx)),
+                )
+            });
+        if !preview_active
+            && let Some(document) = current
             && let Some(tab) = self.tabs.iter().find(|t| t.document == document)
             && let Some(external) = &tab.external
         {

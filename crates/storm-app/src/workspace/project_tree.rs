@@ -56,7 +56,7 @@ pub(super) fn visible_entries(index: &FileIndex, expanded: &BTreeSet<PathBuf>) -
     visible
 }
 
-pub(super) fn file_icon(path: &Path, dark: bool) -> (IconName, u32) {
+pub(crate) fn file_icon(path: &Path, dark: bool) -> (IconName, u32) {
     let name = path
         .file_name()
         .unwrap_or_default()

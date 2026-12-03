@@ -157,6 +157,9 @@ impl Workspace {
                     this.search_results = Default::default();
                     this.terminal = None;
                     this.git = None;
+                    this.git_preview = None;
+                    this.git_preview_open = false;
+                    this.git_preview_active = false;
                     this.git_subscription = None;
                     this.lsp = None;
                     this.language_poll = None;
@@ -465,6 +468,9 @@ impl Workspace {
             &document,
             |this, document, _: &storm_editor::Focused, cx| {
                 if let Some(tab) = this.tabs.iter().find(|t| t.document == document) {
+                    if tab.group == 0 {
+                        this.git_preview_active = false;
+                    }
                     this.active_group = tab.group;
                     this.active[tab.group] = Some(document.clone());
                     this.document = Some(document);
@@ -492,6 +498,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(tab) = self.tabs.iter().find(|t| t.document == document) {
+            if tab.group == 0 {
+                self.git_preview_active = false;
+            }
             self.active_group = tab.group;
             self.active[tab.group] = Some(document.clone());
             self.document = Some(document.clone());
@@ -750,7 +759,11 @@ impl Workspace {
         }
         self.active_group = 0;
         self.active = [current.clone(), None];
-        self.document = current;
+        self.document = if self.git_preview_active {
+            None
+        } else {
+            current
+        };
         self.split = false;
         self.split_sizes = None;
         if let Some(doc) = &self.document {
@@ -777,7 +790,11 @@ impl Workspace {
                     .map(|t| t.document.clone());
             }
         }
-        self.document = self.active[self.active_group].clone();
+        self.document = if self.git_preview_active && self.active_group == 0 {
+            None
+        } else {
+            self.active[self.active_group].clone()
+        };
         if self.split
             && (self.tabs.iter().all(|t| t.group == 0) || self.tabs.iter().all(|t| t.group == 1))
         {
@@ -791,6 +808,10 @@ impl Workspace {
         cx.notify();
     }
     pub(super) fn close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git_preview_active && self.active_group == 0 {
+            self.close_git_preview(window, cx);
+            return;
+        }
         let Some(document) = self.document.clone() else {
             return;
         };

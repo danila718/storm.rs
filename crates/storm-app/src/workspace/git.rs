@@ -11,9 +11,47 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
+            GitEvent::Preview => self.show_git_preview(window, cx),
+            GitEvent::Updated => cx.notify(),
+            GitEvent::FocusPreview => {
+                self.active_group = 0;
+                self.document = None;
+                cx.notify();
+            }
             GitEvent::Open(path) => self.open_path(path.clone(), None, window, cx),
             GitEvent::Run(request) => self.run_git(git, request.clone(), window, cx),
         }
+    }
+    pub(super) fn show_git_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git_preview.is_none() || self.closing || self.restoring {
+            return;
+        }
+        if !self.git_preview_open && self.settings.bottom_panel == BottomPanel::Git {
+            self.settings.bottom_height = self.settings.bottom_height.min(260);
+            self.row_layout.update(cx, |state, cx| {
+                state.resize_panel(1, px(f32::from(self.settings.bottom_height)), window, cx);
+            });
+            self.persist(cx);
+        }
+        self.git_preview_open = true;
+        self.git_preview_active = true;
+        self.active_group = 0;
+        self.document = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+    pub(super) fn close_git_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.git_preview_open = false;
+        let active = self.git_preview_active && self.active_group == 0;
+        self.git_preview_active = false;
+        if active {
+            self.focus.focus(window, cx);
+            self.document = self.active[0].clone();
+            if let Some(document) = self.document.clone() {
+                self.activate(document, None, window, cx);
+            }
+        }
+        cx.notify();
     }
     fn run_git(
         &mut self,
