@@ -36,6 +36,8 @@ impl FileIndex {
         let base = root.to_path_buf();
         let walker = ignore::WalkBuilder::new(root)
             .hidden(false)
+            // The chosen project is the ignore boundary, even inside an ignored workspace.
+            .parents(false)
             .require_git(false)
             .follow_links(false)
             .filter_entry(move |entry| {
@@ -168,6 +170,71 @@ mod tests {
         assert_eq!(result.skipped, 1);
         Ok(())
     }
+    #[test]
+    fn project_root_isolates_parent_ignores_but_keeps_local_rules() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let parent = dir.path().canonicalize()?;
+        // A checkout stored under an ignored workspace directory is still a project.
+        std::fs::write(parent.join(".gitignore"), "*\n!.gitignore\n")?;
+        std::fs::write(parent.join(".ignore"), "*.php\n")?;
+        for name in ["checkout", "plain-folder"] {
+            let root = parent.join(name);
+            for path in ["app", "routes", "vendor", "storage"] {
+                std::fs::create_dir_all(root.join(path))?;
+            }
+            if name == "checkout" {
+                std::fs::create_dir(root.join(".git"))?;
+            }
+            for (path, text) in [
+                (".gitignore", "ignored.php\n/storage/\n"),
+                (".ignore", "local-only.txt\n"),
+                ("app/.gitignore", "generated.php\n"),
+                ("composer.json", "{}\n"),
+                ("app/Controller.php", "<?php\n"),
+                ("routes/web.php", "<?php\n"),
+                ("ignored.php", "ignored\n"),
+                ("app/generated.php", "ignored\n"),
+                ("local-only.txt", "ignored\n"),
+                ("vendor/autoload.php", "excluded\n"),
+                ("storage/cache", "ignored\n"),
+            ] {
+                std::fs::write(root.join(path), text)?;
+            }
+            let index = FileIndex::scan(&root);
+            let paths: std::collections::BTreeSet<_> =
+                index.entries.iter().map(|e| e.path.as_path()).collect();
+            for path in [
+                ".gitignore",
+                "app",
+                "app/Controller.php",
+                "routes",
+                "routes/web.php",
+                "composer.json",
+            ] {
+                assert!(
+                    paths.contains(Path::new(path)),
+                    "{name}: missing {path}; indexed {paths:?}"
+                );
+            }
+            for path in [
+                ".git",
+                "ignored.php",
+                "app/generated.php",
+                "local-only.txt",
+                "vendor",
+                "storage",
+            ] {
+                assert!(
+                    !paths.contains(Path::new(path)),
+                    "{name}: unexpected {path}"
+                );
+            }
+            assert_eq!(index.warnings, 0);
+            assert!(!index.truncated);
+        }
+        Ok(())
+    }
+
     #[test]
     fn file_operations_never_clobber_or_escape_project() -> Result<()> {
         let dir = tempfile::tempdir()?;

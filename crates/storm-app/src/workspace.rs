@@ -847,11 +847,18 @@ impl Render for Workspace {
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(Self::command_button(
-                        "toggle-sidebar",
-                        "Project",
-                        CommandId::ToggleSidebar,
-                    ))
+                    .child(
+                        Self::command_button(
+                            "open-project",
+                            "Open project…",
+                            CommandId::OpenProject,
+                        )
+                        .icon(IconName::FolderOpen)
+                        .tooltip(format!(
+                            "Open project folder · {}",
+                            self.settings.shortcut(CommandId::OpenProject)
+                        )),
+                    )
                     .child(Self::command_button(
                         "open-file",
                         "Open file…",
