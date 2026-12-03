@@ -13,6 +13,17 @@ use storm_core::{BottomPanel, CommandId, ProjectContext, Settings, ThemePreferen
 use storm_platform::SettingsWriter;
 
 pub struct Workspace {
+    document: Option<Entity<storm_editor::Document>>,
+    document_subscription: Option<Subscription>,
+    terminal: Option<Entity<crate::terminal_view::TerminalView>>,
+    git: Option<Entity<crate::git_view::GitView>>,
+    lsp: Option<storm_lsp::Client>,
+    generation: u64,
+    trusted: bool,
+    opening_file: bool,
+    saving: bool,
+    starting_tools: bool,
+    starting_terminal: bool,
     settings: Settings,
     writer: SettingsWriter,
     project: Option<ProjectContext>,
@@ -34,6 +45,17 @@ impl Workspace {
         let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window, cx);
         let mut workspace = Self {
+            document: None,
+            document_subscription: None,
+            terminal: None,
+            git: None,
+            lsp: None,
+            generation: 0,
+            trusted: false,
+            opening_file: false,
+            saving: false,
+            starting_tools: false,
+            starting_terminal: false,
             settings,
             writer,
             project,
@@ -57,6 +79,35 @@ impl Workspace {
 
     pub fn dispatch(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
         match command {
+            CommandId::Complete => {
+                if let Some(document) = &self.document {
+                    let buffer = document.read(cx).buffer.clone();
+                    buffer.update(cx, |editor, cx| editor.show_completions(window, cx));
+                }
+                return;
+            }
+            CommandId::OpenFile => {
+                self.open_file(window, cx);
+                return;
+            }
+            CommandId::SaveFile => {
+                self.save_file(window, cx);
+                return;
+            }
+            CommandId::StartTools => {
+                self.start_tools(window, cx);
+                return;
+            }
+            CommandId::RestartTerminal => {
+                self.restart_terminal(cx);
+                return;
+            }
+            CommandId::RefreshGit => {
+                if let Some(git) = &self.git {
+                    git.update(cx, |git, cx| git.refresh(window, cx));
+                }
+                return;
+            }
             CommandId::OpenProject => {
                 self.open_project(cx);
                 return;
@@ -66,7 +117,9 @@ impl Workspace {
                 return;
             }
             CommandId::Quit => {
-                cx.quit();
+                if self.can_close(cx) {
+                    cx.quit();
+                }
                 return;
             }
             CommandId::ToggleSidebar => {
@@ -77,6 +130,9 @@ impl Workspace {
             }
             CommandId::ShowTerminal => {
                 self.settings.bottom_panel = BottomPanel::Terminal;
+                if let Some(terminal) = &self.terminal {
+                    terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+                }
                 self.settings.bottom_visible = true;
             }
             CommandId::ShowGit => {
@@ -109,10 +165,9 @@ impl Workspace {
                 if revision != this.save_revision {
                     return;
                 }
-                this.status = match result {
-                    Ok(()) => "Ready".into(),
-                    Err(error) => format!("Settings were not saved: {error}").into(),
-                };
+                if let Err(error) = result {
+                    this.status = format!("Settings were not saved: {error}").into();
+                }
                 cx.notify();
             });
         })
@@ -120,7 +175,7 @@ impl Workspace {
     }
 
     fn open_project(&mut self, cx: &mut Context<Self>) {
-        if self.opening_project {
+        if self.opening_project || !self.can_close(cx) {
             return;
         }
         self.opening_project = true;
@@ -150,6 +205,18 @@ impl Workspace {
                 match result {
                     Ok(Some(project)) => {
                         tracing::info!(root = %project.root.display(), "Project opened");
+                        if !this.can_close(cx) {
+                            return;
+                        }
+                        this.generation += 1;
+                        this.document = None;
+                        this.document_subscription = None;
+                        this.terminal = None;
+                        this.git = None;
+                        this.lsp = None;
+                        this.trusted = false;
+                        this.starting_tools = false;
+                        this.starting_terminal = false;
                         this.project = Some(project);
                         this.status = "Project opened".into();
                     }
@@ -158,6 +225,231 @@ impl Workspace {
                         tracing::error!(%error, "Cannot open project");
                         this.status = format!("Cannot open project: {error:#}").into();
                     }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.saving
+            || self
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.read(cx).dirty(cx))
+        {
+            self.status = "Save the current file before closing or switching (Cmd+S).".into();
+            cx.notify();
+            false
+        } else {
+            true
+        }
+    }
+
+    fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opening_file || !self.can_close(cx) {
+            return;
+        }
+        let Some(project) = &self.project else {
+            self.status = "Open a project folder first.".into();
+            cx.notify();
+            return;
+        };
+        let root = project.root.clone();
+        let generation = self.generation;
+        self.opening_file = true;
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open file in project".into()),
+        });
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = async {
+                let paths = selection.await??;
+                let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
+                    return Ok::<_, anyhow::Error>(None);
+                };
+                executor
+                    .spawn(async move { storm_project::load_file(&root, &path) })
+                    .await
+                    .map(Some)
+            }
+            .await;
+            let _ = cx.update(|window, cx| {
+                owner.update(cx, |this, cx| {
+                    this.opening_file = false;
+                    if generation != this.generation || !this.can_close(cx) {
+                        return;
+                    }
+                    match result {
+                        Ok(Some(file)) => {
+                            let doc = cx.new(|cx| {
+                                storm_editor::Document::new(file.path, file.text, window, cx)
+                            });
+                            this.document_subscription =
+                                Some(cx.subscribe(&doc, |_, _, _: &storm_editor::Changed, cx| {
+                                    cx.notify()
+                                }));
+                            doc.update(cx, |doc, cx| doc.focus(window, cx));
+                            this.document = Some(doc);
+                            this.attach_completion(cx);
+                            this.status =
+                                "File opened · Cmd+S save · Ctrl+Alt+Space complete".into();
+                        }
+                        Ok(None) => {}
+                        Err(error) => this.status = format!("Cannot open file: {error:#}").into(),
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    fn save_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let Some(document) = self.document.clone() else {
+            return;
+        };
+        let snapshot = document.read(cx).snapshot(cx);
+        let previous = document.read(cx).baseline();
+        let saved = snapshot.clone();
+        self.saving = true;
+        self.status = "Saving…".into();
+        cx.notify();
+        let work = cx.background_spawn(async move {
+            storm_project::save_file(&snapshot.path, &previous, &snapshot.text)
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = work.await;
+            let _ = cx.update(|window, cx| {
+                owner.update(cx, |this, cx| {
+                    this.saving = false;
+                    match result {
+                        Ok(()) => {
+                            document.update(cx, |doc, cx| doc.saved(&saved, cx));
+                            this.status = "Saved".into();
+                            if let Some(git) = &this.git {
+                                git.update(cx, |git, cx| git.refresh(window, cx));
+                            }
+                        }
+                        Err(error) => this.status = format!("Not saved: {error:#}").into(),
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    fn attach_completion(&self, cx: &mut Context<Self>) {
+        if let (Some(document), Some(client)) = (&self.document, &self.lsp) {
+            document.update(cx, |doc, cx| {
+                if doc.path.extension().is_some_and(|ext| ext == "php") {
+                    doc.completions(
+                        std::rc::Rc::new(crate::completion::PhpCompletion {
+                            buffer: doc.buffer.downgrade(),
+                            client: client.clone(),
+                            id: doc.id,
+                            path: doc.path.clone(),
+                            version: doc.version.clone(),
+                        }),
+                        cx,
+                    );
+                }
+            });
+        }
+    }
+
+    fn start_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.starting_tools {
+            return;
+        }
+        let Some(project) = &self.project else {
+            self.status = "Open a project folder first.".into();
+            cx.notify();
+            return;
+        };
+        self.trusted = true;
+        self.starting_tools = true;
+        let root = project.root.clone();
+        let generation = self.generation;
+        if self.git.is_none() {
+            self.git = Some(cx.new(|cx| crate::git_view::GitView::new(root.clone(), window, cx)));
+        }
+        if self.terminal.is_none() {
+            self.restart_terminal(cx);
+        }
+        let settings = self.settings.clone();
+        self.status = "Starting Phpactor…".into();
+        cx.notify();
+        let work = cx.background_spawn(async move {
+            let php = settings
+                .php_executable
+                .or_else(|| std::env::var_os("STORM_PHP").map(Into::into))
+                .unwrap_or_else(|| "php".into());
+            let phpactor = settings
+                .phpactor_executable
+                .or_else(|| std::env::var_os("STORM_PHPACTOR").map(Into::into))
+                .unwrap_or_else(|| "phpactor".into());
+            storm_lsp::Client::start(&root, &php, &phpactor)
+        });
+        cx.spawn(async move |owner, cx| {
+            let result = work.await;
+            let _ = owner.update(cx, |this, cx| {
+                if generation != this.generation {
+                    return;
+                }
+                this.starting_tools = false;
+                match result {
+                    Ok(client) => {
+                        this.lsp = Some(client);
+                        this.attach_completion(cx);
+                        this.status = "Phpactor ready · Ctrl+Alt+Space for completion".into();
+                    }
+                    Err(error) => this.status = format!("Phpactor: {error:#}").into(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn restart_terminal(&mut self, cx: &mut Context<Self>) {
+        if !self.trusted || self.starting_terminal {
+            return;
+        }
+        let Some(project) = &self.project else {
+            return;
+        };
+        let root = project.root.clone();
+        let generation = self.generation;
+        self.starting_terminal = true;
+        self.terminal = None;
+        let work = cx.background_spawn(async move {
+            let shell = std::env::var_os("SHELL")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| "/bin/zsh".into());
+            storm_terminal::Session::start(&root, &shell)
+        });
+        cx.spawn(async move |owner, cx| {
+            let result = work.await;
+            let _ = owner.update(cx, |this, cx| {
+                if generation != this.generation {
+                    return;
+                }
+                this.starting_terminal = false;
+                match result {
+                    Ok(session) => {
+                        this.terminal =
+                            Some(cx.new(|cx| crate::terminal_view::TerminalView::new(session, cx)))
+                    }
+                    Err(error) => this.status = format!("Terminal: {error:#}").into(),
                 }
                 cx.notify();
             });
@@ -244,6 +536,42 @@ impl Workspace {
     }
 
     fn editor(&self, cx: &App) -> impl IntoElement + use<> {
+        if let Some(document) = &self.document {
+            let doc = document.read(cx);
+            let label = format!(
+                "{}{}",
+                doc.path.file_name().unwrap_or_default().to_string_lossy(),
+                if doc.dirty(cx) { " ●" } else { "" }
+            );
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(cx.theme().background)
+                .child(
+                    div()
+                        .h_10()
+                        .px_4()
+                        .flex()
+                        .items_center()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(Label::new(label))
+                        .child(div().flex_1())
+                        .child(Self::command_button(
+                            "complete-file",
+                            "Complete",
+                            CommandId::Complete,
+                        ))
+                        .child(Self::command_button(
+                            "save-file",
+                            "Save",
+                            CommandId::SaveFile,
+                        )),
+                )
+                .child(div().flex_1().min_h_0().child(document.clone()))
+                .into_any_element();
+        }
         let description = self
             .project
             .as_ref()
@@ -293,19 +621,24 @@ impl Workspace {
                         CommandId::CommandPalette,
                     )),
             )
+            .into_any_element()
     }
 
     fn bottom(&self, cx: &App) -> impl IntoElement + use<> {
-        let (title, description) = match self.settings.bottom_panel {
-            BottomPanel::Terminal => (
-                "No terminal sessions",
-                "Terminal integration is not connected yet.",
-            ),
-            BottomPanel::Git => (
-                "No repository connected",
-                "Git integration is not connected yet.",
-            ),
-        };
+        let content = match self.settings.bottom_panel {
+            BottomPanel::Terminal => self.terminal.clone().map(IntoElement::into_any_element),
+            BottomPanel::Git => self.git.clone().map(IntoElement::into_any_element),
+        }
+        .unwrap_or_else(|| {
+            div()
+                .p_6()
+                .child(Label::new(if self.trusted {
+                    "Starting tools…"
+                } else {
+                    "Trust this project to start its shell, Git and language server."
+                }))
+                .into_any_element()
+        });
         div()
             .flex()
             .flex_col()
@@ -340,6 +673,16 @@ impl Workspace {
                                 commands::dispatch(CommandId::ShowGit, window, cx)
                             }),
                     )
+                    .child(Self::command_button(
+                        "refresh-git",
+                        "Refresh Git",
+                        CommandId::RefreshGit,
+                    ))
+                    .child(Self::command_button(
+                        "restart-terminal",
+                        "Restart terminal",
+                        CommandId::RestartTerminal,
+                    ))
                     .child(div().flex_1())
                     .child(Self::command_button(
                         "hide-bottom",
@@ -347,21 +690,7 @@ impl Workspace {
                         CommandId::ToggleBottomPanel,
                     )),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .gap_2()
-                    .px_6()
-                    .child(Label::new(title))
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(Label::new(description)),
-                    ),
-            )
+            .child(div().flex_1().min_h_0().child(content))
     }
 }
 
@@ -442,6 +771,27 @@ impl Render for Workspace {
                         "toggle-sidebar",
                         "Project",
                         CommandId::ToggleSidebar,
+                    ))
+                    .child(Self::command_button(
+                        "open-file",
+                        "Open file…",
+                        CommandId::OpenFile,
+                    ))
+                    .child(Self::command_button(
+                        "start-tools",
+                        if self.trusted {
+                            "Restart Phpactor"
+                        } else {
+                            "Trust project & start tools"
+                        },
+                        CommandId::StartTools,
+                    ))
+                    .child(Label::new(
+                        if self.lsp.as_ref().is_some_and(|client| client.is_alive()) {
+                            "PHP ●"
+                        } else {
+                            "PHP ○"
+                        },
                     ))
                     .child(div().flex_1())
                     .child(Self::command_button(

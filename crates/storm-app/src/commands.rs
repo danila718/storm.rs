@@ -6,6 +6,12 @@ use storm_core::{CommandId, Settings};
 actions!(
     storm,
     [
+        Complete,
+        OpenFile,
+        SaveFile,
+        StartTools,
+        RefreshGit,
+        RestartTerminal,
         OpenProject,
         CommandPalette,
         ToggleSidebar,
@@ -19,6 +25,12 @@ actions!(
 
 pub fn action(command: CommandId) -> Box<dyn Action> {
     match command {
+        CommandId::Complete => Box::new(Complete),
+        CommandId::OpenFile => Box::new(OpenFile),
+        CommandId::SaveFile => Box::new(SaveFile),
+        CommandId::StartTools => Box::new(StartTools),
+        CommandId::RefreshGit => Box::new(RefreshGit),
+        CommandId::RestartTerminal => Box::new(RestartTerminal),
         CommandId::OpenProject => Box::new(OpenProject),
         CommandId::CommandPalette => Box::new(CommandPalette),
         CommandId::ToggleSidebar => Box::new(ToggleSidebar),
@@ -84,6 +96,12 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
             });
         }};
     }
+    handle!(Complete, Complete);
+    handle!(OpenFile, OpenFile);
+    handle!(SaveFile, SaveFile);
+    handle!(StartTools, StartTools);
+    handle!(RefreshGit, RefreshGit);
+    handle!(RestartTerminal, RestartTerminal);
     handle!(OpenProject, OpenProject);
     handle!(CommandPalette, CommandPalette);
     handle!(ToggleSidebar, ToggleSidebar);
@@ -105,7 +123,11 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
         Menu {
             name: "File".into(),
             disabled: false,
-            items: vec![MenuItem::action("Open Project…", OpenProject)],
+            items: vec![
+                MenuItem::action("Open Project…", OpenProject),
+                MenuItem::action("Open File…", OpenFile),
+                MenuItem::action("Save", SaveFile),
+            ],
         },
         Menu {
             name: "View".into(),

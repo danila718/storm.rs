@@ -4,7 +4,16 @@ mod settings;
 
 pub use settings::{BottomPanel, CommandId, Settings, ThemePreference};
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
+
+/// Immutable text handed to saving and language services; the editor owns the mutable buffer.
+#[derive(Clone, Debug)]
+pub struct DocumentSnapshot {
+    pub id: DocumentId,
+    pub version: DocumentVersion,
+    pub path: PathBuf,
+    pub text: Arc<str>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DocumentId(pub u64);

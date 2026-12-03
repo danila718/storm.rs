@@ -7,3 +7,10 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+storm-core.workspace = true
+gpui-kit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

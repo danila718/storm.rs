@@ -1,5 +1,6 @@
 //! Filesystem locations and ordered settings persistence, independent of GPUI.
 
+pub mod process;
 mod settings;
 
 pub use settings::{SettingsStore, SettingsWriter};

@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 storm-core.workspace = true
 anyhow.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -13,7 +13,15 @@ publish = false
 storm-core = { path = "crates/storm-core" }
 storm-platform = { path = "crates/storm-platform" }
 storm-project = { path = "crates/storm-project" }
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+storm-editor = { path = "crates/storm-editor" }
+storm-lsp = { path = "crates/storm-lsp" }
+storm-terminal = { path = "crates/storm-terminal" }
+storm-git = { path = "crates/storm-git" }
+alacritty_terminal = "=0.26.0"
+portable-pty = "=0.9.0"
+lsp-types = "=0.97.0"
+url = "2"
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-php", "tree-sitter-rust"] }
 anyhow = "1"
 async-channel = "2"
 dirs = "6"

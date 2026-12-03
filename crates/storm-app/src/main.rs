@@ -1,5 +1,8 @@
 mod commands;
+mod completion;
+mod git_view;
 mod logging;
+mod terminal_view;
 mod workspace;
 
 use anyhow::{Result, bail};
@@ -88,7 +91,15 @@ fn run_application(
         match open_window(options, cx, move |window, cx| {
             cx.new(|cx| Workspace::new(settings, writer, project, window, cx))
         }) {
-            Ok((_, view)) => {
+            Ok((handle, view)) => {
+                let guard = view.downgrade();
+                let _ = handle.update(cx, |_, window, cx| {
+                    window.on_window_should_close(cx, move |_, cx| {
+                        guard
+                            .update(cx, |this, cx| this.can_close(cx))
+                            .unwrap_or(true)
+                    });
+                });
                 commands::register(&view, cx);
                 cx.on_window_closed(|cx, _| {
                     if cx.windows().is_empty() {

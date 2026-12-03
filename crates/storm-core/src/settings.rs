@@ -21,6 +21,12 @@ pub enum BottomPanel {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommandId {
+    Complete,
+    OpenFile,
+    SaveFile,
+    StartTools,
+    RefreshGit,
+    RestartTerminal,
     OpenProject,
     CommandPalette,
     ToggleSidebar,
@@ -32,7 +38,13 @@ pub enum CommandId {
 }
 
 impl CommandId {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 14] = [
+        Self::Complete,
+        Self::OpenFile,
+        Self::SaveFile,
+        Self::StartTools,
+        Self::RefreshGit,
+        Self::RestartTerminal,
         Self::OpenProject,
         Self::CommandPalette,
         Self::ToggleSidebar,
@@ -45,6 +57,12 @@ impl CommandId {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Complete => "Complete PHP code",
+            Self::OpenFile => "Open file…",
+            Self::SaveFile => "Save file",
+            Self::StartTools => "Trust project and start tools",
+            Self::RefreshGit => "Refresh Git",
+            Self::RestartTerminal => "Restart terminal",
             Self::OpenProject => "Open project…",
             Self::CommandPalette => "Command palette",
             Self::ToggleSidebar => "Toggle project sidebar",
@@ -58,6 +76,12 @@ impl CommandId {
 
     pub fn default_shortcut(self) -> &'static str {
         match self {
+            Self::Complete => "ctrl-alt-space",
+            Self::OpenFile => "cmd-p",
+            Self::SaveFile => "cmd-s",
+            Self::StartTools => "cmd-alt-r",
+            Self::RefreshGit => "cmd-alt-g",
+            Self::RestartTerminal => "cmd-alt-backspace",
             Self::OpenProject => "cmd-o",
             Self::CommandPalette => "cmd-shift-p",
             Self::ToggleSidebar => "cmd-b",
@@ -74,6 +98,8 @@ impl CommandId {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub php_executable: Option<std::path::PathBuf>,
+    pub phpactor_executable: Option<std::path::PathBuf>,
     pub schema_version: u32,
     pub theme: ThemePreference,
     pub font_size: u16,
@@ -88,6 +114,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            php_executable: None,
+            phpactor_executable: None,
             schema_version: 1,
             theme: ThemePreference::Dark,
             font_size: 14,
