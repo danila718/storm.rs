@@ -54,7 +54,7 @@ fn php_and_blade_use_darcula_token_categories() {
         "<?php strtolower($user->greeting());",
         &[
             ("strtolower", 0xa9b7c6),
-            ("greeting", 0xa9b7c6),
+            ("greeting", 0xffc66d),
             ("$user", 0x9876aa),
         ],
     );
@@ -67,6 +67,29 @@ fn php_and_blade_use_darcula_token_categories() {
             ("@foreach", 0xcc7832),
             ("'Hello'", 0x6a8759),
         ],
+    );
+}
+
+#[test]
+fn laravel_facade_and_chained_methods_use_the_method_color() {
+    assert_colors(
+        "php",
+        include_str!("../../../fixtures/laravel/routes/web.php"),
+        &[("get(", 0xffc66d), ("name(", 0xffc66d), ("view(", 0xa9b7c6)],
+    );
+    assert_colors(
+        "php",
+        "<?php $user?->profile()->save();",
+        &[
+            ("profile", 0xffc66d),
+            ("save", 0xffc66d),
+            ("$user", 0x9876aa),
+        ],
+    );
+    assert_colors(
+        "blade",
+        "{{ Route::get('/welcome')->name('welcome') }}",
+        &[("get(", 0xffc66d), ("name(", 0xffc66d)],
     );
 }
 

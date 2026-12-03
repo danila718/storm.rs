@@ -1,5 +1,5 @@
-; Syntax categories for the Darcula palette. Calls and declarations have
-; different colors; PHPDoc, primitive types and interpolated variables are
+; Syntax categories for the Darcula palette. Method calls use the method
+; color; ordinary function calls keep the text color. PHPDoc and variables are
 ; distinguished without requiring a language server.
 [(php_tag) (php_end_tag)] @preproc
 
@@ -30,9 +30,9 @@
 (function_definition name: (name) @function)
 (method_declaration name: (name) @function)
 (function_call_expression function: [(name) (qualified_name) (relative_name)] @primary)
-(member_call_expression name: (name) @primary)
-(nullsafe_member_call_expression name: (name) @primary)
-(scoped_call_expression name: (name) @primary)
+(member_call_expression name: (name) @function.method)
+(nullsafe_member_call_expression name: (name) @function.method)
+(scoped_call_expression name: (name) @function.method)
 
 (property_element (variable_name) @property)
 (member_access_expression name: (name) @property)
