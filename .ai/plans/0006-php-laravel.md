@@ -29,3 +29,11 @@
 Snippets и отложенный completion resolve не объявляются; импорт поддержан, когда сервер передал additionalTextEdits перед основной вставкой. Это уточняет ограничение прототипа из ADR-0002. Полная JS/CSS-семантика внутри Blade, сложные цепочки Eloquent builder, scopes из traits и произвольная иерархия моделей остаются за границами проверенных сценариев. Для unversioned publishDiagnostics действует ограничение самого протокола, описанное в ADR-0005.
 
 Следующий этап — Git GUI (этап 6).
+
+## Доработка подсветки — 2026-12-04
+
+Перенесена пользовательская Darcula Contrast из `.icls` с наследуемыми PHP-цветами Darcula. Подсветка остаётся отдельной от LSP: уточнены PHP-запросы Tree-sitter и подключены Dockerfile/Containerfile, YAML, JSON/JSONC и dotenv, включая варианты имён `.env.*` и `Dockerfile.*`. Палитра применяется в тёмном режиме; светлый сохраняет штатные цвета. Исходная схема и ограничения переноса описаны в `crates/storm-editor/assets/themes/README.md`.
+
+Проверки цветов выполняются на `fixtures/highlighting/`, включая интерполяцию PHP, вложенный PHP/HTML в Blade и разные категории токенов новых форматов.
+
+Проверены тесты `storm-editor`, fmt, Clippy, границы восьми crates и debug-сборка. В отдельном native-окне проверены PHP, Dockerfile, YAML, JSON, dotenv и возврат Darcula Contrast после переключения в светлую тему.

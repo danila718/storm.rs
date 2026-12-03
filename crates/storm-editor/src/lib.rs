@@ -13,50 +13,12 @@ use std::{
 };
 use storm_core::{DocumentId, DocumentSnapshot, DocumentVersion};
 
-pub fn register_languages() {
-    use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry};
-    let registry = LanguageRegistry::singleton();
+mod languages;
+mod theme;
+use languages::language_for_path;
+pub use languages::register_languages;
+pub use theme::apply_color_scheme;
 
-    registry.register(
-        "php_only",
-        &GrammarConfig::new(
-            "php_only",
-            tree_sitter_php::LANGUAGE_PHP_ONLY.into(),
-            vec![],
-            tree_sitter_php::HIGHLIGHTS_QUERY,
-            "",
-            "",
-        ),
-    );
-    let highlights = "(directive) @keyword (directive_start) @keyword (directive_end) @keyword (comment) @comment";
-    // Blade embeds PHP expressions without an opening PHP tag.
-    let injections = r#"
-        ((text) @injection.content (#set! injection.language "html") (#set! injection.combined))
-        ((php_only) @injection.content (#set! injection.language "php_only"))
-        ((parameter) @injection.content (#set! injection.language "php_only") (#set! injection.include-children))
-    "#;
-    registry.register(
-        "blade",
-        &GrammarConfig::new(
-            "blade",
-            tree_sitter_blade::LANGUAGE.into(),
-            vec!["php_only".into(), "html".into()],
-            highlights,
-            injections,
-            "",
-        ),
-    );
-}
-fn language_for_path(path: &std::path::Path) -> &'static str {
-    if path.to_string_lossy().ends_with(".blade.php") {
-        return "blade";
-    }
-    match path.extension().and_then(|s| s.to_str()) {
-        Some("php") => "php",
-        Some("rs") => "rust",
-        _ => "plain",
-    }
-}
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub struct Changed;
 pub struct Focused;
@@ -185,13 +147,27 @@ impl Document {
     }
 }
 impl Render for Document {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use component::{ActiveTheme, input::GutterStyle};
+        let style = &cx.theme().highlight_theme.style;
+        let mut gutter = GutterStyle::default();
+        if let Some(color) = style.editor_line_number {
+            gutter = gutter.with_line_number_color(color);
+        }
+        if let Some(color) = style.editor_active_line_number {
+            gutter = gutter.with_active_line_number_color(color);
+        }
         Editor::new(&self.buffer)
             .bordered(false)
             .size_full()
             .font_family("Menlo")
+            .text_color(style.editor_foreground.unwrap_or(cx.theme().foreground))
+            .gutter_style(gutter)
     }
 }
+
+#[cfg(test)]
+mod highlight_tests;
 
 #[cfg(test)]
 mod tests {

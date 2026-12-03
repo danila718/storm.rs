@@ -1,0 +1,7 @@
+{
+  "name": "Storm IDE",
+  "enabled": true,
+  "port": 8000,
+  "optional": null,
+  "languages": ["php", "yaml", "json", "dockerfile", "dotenv"]
+}

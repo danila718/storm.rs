@@ -11,6 +11,9 @@ workspace = true
 [dependencies]
 tree-sitter-blade = { git = "https://github.com/EmranMR/tree-sitter-blade", rev = "f03f7fd0867f770465a325370abc9e7e7352cb51" }
 tree-sitter-php = "=0.24.2"
+tree-sitter-containerfile = "=0.9.2"
+tree-sitter-dotenv = { git = "https://github.com/pnx/tree-sitter-dotenv", rev = "4c9b86bcb61e3dac3225535f6eaf23487a66337f" }
+serde_json.workspace = true
 storm-core.workspace = true
 gpui-kit.workspace = true
 

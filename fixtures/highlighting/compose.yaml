@@ -1,0 +1,15 @@
+# Syntax example; no services are started by the tests.
+services:
+  app:
+    build: .
+    environment:
+      APP_NAME: "Storm IDE"
+      APP_DEBUG: true
+    ports:
+      - "8000:8000"
+    deploy:
+      replicas: 2
+    labels: &labels
+      purpose: preview
+  worker:
+    labels: *labels

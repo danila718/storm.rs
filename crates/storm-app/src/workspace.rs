@@ -148,6 +148,7 @@ impl Workspace {
             ThemePreference::Light => ThemeMode::Light,
         };
         Theme::change(mode, None, cx);
+        storm_editor::apply_color_scheme(cx);
     }
 
     pub fn dispatch(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
