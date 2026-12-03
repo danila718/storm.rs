@@ -1,0 +1,319 @@
+use super::*;
+use std::{fs, process::Command};
+struct Repo {
+    dir: tempfile::TempDir,
+    repo: Repository,
+}
+impl Repo {
+    fn new() -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        command(dir.path(), &["init", "-q", "-b", "master"]);
+        command(dir.path(), &["config", "user.name", "Storm Test"]);
+        command(
+            dir.path(),
+            &["config", "user.email", "test@example.invalid"],
+        );
+        let repo = Repository::discover(dir.path())?;
+        Ok(Self { dir, repo })
+    }
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+    fn write(&self, path: &str, text: impl AsRef<[u8]>) {
+        fs::write(self.path().join(path), text).unwrap();
+    }
+    fn git(&self, args: &[&str]) -> String {
+        command(self.path(), args)
+    }
+    fn exec(&self, op: Operation) -> Result<String> {
+        self.repo.execute(&op, &self.repo.status()?.stamp)
+    }
+    fn change(&self, path: &str) -> Change {
+        self.repo
+            .status()
+            .unwrap()
+            .changes
+            .into_iter()
+            .find(|c| c.path == Path::new(path))
+            .unwrap()
+    }
+    fn seed(&self) {
+        self.write(
+            "code.php",
+            (0..35).map(|i| format!("line {i}\n")).collect::<String>(),
+        );
+        self.git(&["add", "."]);
+        self.git(&["commit", "-qm", "initial"]);
+    }
+}
+fn command(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into()
+}
+#[test]
+fn partial_stage_unstage_preserves_worktree_and_rejects_stale_diff() -> Result<()> {
+    let r = Repo::new()?;
+    r.seed();
+    let text = fs::read_to_string(r.path().join("code.php"))?
+        .replace("line 2\n", "first change\n")
+        .replace("line 30\n", "second change\n");
+    r.write("code.php", &text);
+    let patch = r.repo.patch(&r.change("code.php"), Area::Worktree)?;
+    assert_eq!(patch.hunks.len(), 2);
+    r.exec(Operation::Hunk {
+        patch: patch.clone(),
+        index: 0,
+    })?;
+    let staged = r.git(&["show", ":code.php"]);
+    assert!(staged.contains("first change"));
+    assert!(!staged.contains("second change"));
+    assert_eq!(fs::read_to_string(r.path().join("code.php"))?, text);
+    let patch = r.repo.patch(&r.change("code.php"), Area::Index)?;
+    r.exec(Operation::Hunk { patch, index: 0 })?;
+    assert!(r.git(&["diff", "--cached"]).is_empty());
+    let patch = r.repo.patch(&r.change("code.php"), Area::Worktree)?;
+    r.write("code.php", text.replace("first change", "external edit"));
+    assert!(
+        r.exec(Operation::Hunk { patch, index: 0 })
+            .unwrap_err()
+            .to_string()
+            .contains("Diff changed")
+    );
+    assert!(r.git(&["diff", "--cached"]).is_empty());
+    Ok(())
+}
+#[test]
+fn crlf_and_missing_final_newline_survive_partial_stage() -> Result<()> {
+    let r = Repo::new()?;
+    r.git(&["config", "core.autocrlf", "false"]);
+    r.write(
+        "code.php",
+        (0..35)
+            .map(|i| format!("line {i}\r\n"))
+            .collect::<String>()
+            .trim_end_matches("\r\n"),
+    );
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "initial"]);
+    let modified = fs::read_to_string(r.path().join("code.php"))?
+        .replace("line 2\r", "first\r")
+        .replace("line 34", "last");
+    r.write("code.php", &modified);
+    let p = r.repo.patch(&r.change("code.php"), Area::Worktree)?;
+    assert_eq!(p.hunks.len(), 2);
+    r.exec(Operation::Hunk { patch: p, index: 1 })?;
+    let staged = r.git(&["show", ":code.php"]);
+    assert!(staged.contains("line 2\r\n"));
+    assert!(staged.ends_with("last"));
+    assert_eq!(fs::read_to_string(r.path().join("code.php"))?, modified);
+    Ok(())
+}
+#[test]
+fn whole_files_unborn_rename_delete_binary_and_literal_names() -> Result<()> {
+    let r = Repo::new()?;
+    for path in ["-new.php", ":(glob)*", "a name\nю.php"] {
+        r.write(path, "hello\n");
+        r.exec(Operation::Stage(r.change(path)))?;
+        r.exec(Operation::Unstage(r.change(path)))?;
+        assert_eq!(r.change(path).index, '?');
+        r.exec(Operation::Stage(r.change(path)))?;
+    }
+    r.exec(Operation::Commit(
+        "first commit\n\nBody with `literal` $shell".into(),
+    ))?;
+    r.git(&["mv", "a name\nю.php", "renamed.php"]);
+    let c = r.change("renamed.php");
+    assert_eq!(c.original, Some(PathBuf::from("a name\nю.php")));
+    assert!(r.repo.patch(&c, Area::Index)?.hunks.is_empty());
+    r.exec(Operation::Unstage(c))?;
+    r.exec(Operation::Stage(r.change("a name\nю.php")))?;
+    r.exec(Operation::Stage(r.change("renamed.php")))?;
+    r.exec(Operation::Commit("rename".into()))?;
+    fs::remove_file(r.path().join("-new.php"))?;
+    r.exec(Operation::Stage(r.change("-new.php")))?;
+    r.exec(Operation::Unstage(r.change("-new.php")))?;
+    assert!(!r.path().join("-new.php").exists());
+    r.write("binary.bin", [0, 1, 2, 0, 255]);
+    r.exec(Operation::Stage(r.change("binary.bin")))?;
+    assert!(
+        r.repo
+            .patch(&r.change("binary.bin"), Area::Index)?
+            .hunks
+            .is_empty()
+    );
+    r.exec(Operation::Unstage(r.change("binary.bin")))?;
+    assert_eq!(fs::read(r.path().join("binary.bin"))?, [0, 1, 2, 0, 255]);
+    Ok(())
+}
+#[test]
+fn stale_index_locks_and_rejected_hook_are_errors() -> Result<()> {
+    let r = Repo::new()?;
+    r.seed();
+    r.write("new", "new");
+    let stale = r.repo.status()?;
+    r.git(&["add", "new"]);
+    assert!(
+        r.repo
+            .execute(&Operation::Commit("no".into()), &stale.stamp)
+            .is_err()
+    );
+    let same = Repository::discover(r.path())?;
+    let guard = r.repo.lock.lock().unwrap();
+    assert!(
+        same.execute(&Operation::Fetch("origin".into()), &stale.stamp)
+            .unwrap_err()
+            .to_string()
+            .contains("Another Git")
+    );
+    drop(guard);
+    fs::write(r.path().join(".git/index.lock"), "")?;
+    assert!(r.exec(Operation::Unstage(r.change("new"))).is_err());
+    fs::remove_file(r.path().join(".git/index.lock"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let hook = r.path().join(".git/hooks/pre-commit");
+        fs::write(
+            &hook,
+            "#!/bin/sh\necho 'fixture hook rejected' >&2\nexit 1\n",
+        )?;
+        fs::set_permissions(hook, fs::Permissions::from_mode(0o755))?;
+        assert!(
+            r.exec(Operation::Commit("rejected".into()))
+                .unwrap_err()
+                .to_string()
+                .contains("fixture hook rejected")
+        );
+        assert_eq!(r.repo.history()?.len(), 1);
+        assert!(r.change("new").staged());
+    }
+    Ok(())
+}
+#[test]
+fn branches_history_and_remote_roundtrip_with_ff_only_rejection() -> Result<()> {
+    let r = Repo::new()?;
+    r.seed();
+    let remote = tempfile::tempdir()?;
+    command(remote.path(), &["init", "--bare", "-q", "-b", "master"]);
+    r.git(&["remote", "add", "origin", remote.path().to_str().unwrap()]);
+    r.exec(Operation::Push("origin".into()))?;
+    assert_eq!(r.repo.status()?.upstream.as_deref(), Some("origin/master"));
+    r.exec(Operation::CreateBranch("feature/test".into()))?;
+    r.exec(Operation::SwitchBranch("feature/test".into()))?;
+    assert_eq!(r.repo.status()?.branch, "feature/test");
+    r.exec(Operation::SwitchBranch("master".into()))?;
+    let peer = Repo::new()?;
+    peer.git(&["remote", "add", "origin", remote.path().to_str().unwrap()]);
+    peer.git(&["fetch", "origin"]);
+    peer.git(&["reset", "--hard", "origin/master"]);
+    peer.write("peer.txt", "remote update");
+    peer.git(&["add", "."]);
+    peer.git(&["commit", "-qm", "remote update"]);
+    peer.git(&["push", "origin", "master"]);
+    r.exec(Operation::Fetch("origin".into()))?;
+    assert_eq!(r.repo.status()?.behind, 1);
+    r.exec(Operation::Pull)?;
+    assert!(r.path().join("peer.txt").exists());
+    let log = r.repo.history()?;
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].subject, "remote update");
+    assert!(r.repo.commit_diff(&log[0].id)?.contains("+remote update"));
+    r.write("local", "local");
+    r.exec(Operation::Stage(r.change("local")))?;
+    r.exec(Operation::Commit("local".into()))?;
+    peer.write("remote", "remote");
+    peer.git(&["add", "."]);
+    peer.git(&["commit", "-qm", "diverge"]);
+    peer.git(&["push", "origin", "master"]);
+    assert!(r.exec(Operation::Push("origin".into())).is_err());
+    assert!(r.exec(Operation::Pull).is_err());
+    assert_eq!(r.repo.status()?.ahead, 1);
+    assert_eq!(r.repo.status()?.behind, 1);
+    assert_eq!(r.repo.history()?[0].subject, "local");
+    Ok(())
+}
+#[test]
+fn merge_conflicts_can_be_opened_and_resolved_without_losing_state() -> Result<()> {
+    let r = Repo::new()?;
+    r.seed();
+    r.git(&["checkout", "-qb", "other"]);
+    r.write("code.php", "other\n");
+    r.git(&["commit", "-am", "other", "-q"]);
+    r.git(&["checkout", "master"]);
+    r.write("code.php", "master\n");
+    r.git(&["commit", "-am", "master", "-q"]);
+    let failed = Command::new("git")
+        .args(["merge", "other"])
+        .current_dir(r.path())
+        .output()?;
+    assert!(!failed.status.success());
+    assert!(r.change("code.php").conflicted());
+    assert!(r.repo.status()?.state.contains("merge"));
+    assert!(r.exec(Operation::Commit("not resolved".into())).is_err());
+    r.write("code.php", "resolved\n");
+    r.exec(Operation::Stage(r.change("code.php")))?;
+    r.exec(Operation::Commit("resolved".into()))?;
+    assert!(r.repo.status()?.state.is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_paths_modes_and_ssh_auth_errors() -> Result<()> {
+    use std::os::unix::{ffi::OsStringExt, fs::PermissionsExt};
+    let r = Repo::new()?;
+    r.seed();
+    let name = OsString::from_vec(b"non-utf8-\xff.txt".to_vec());
+    let parsed = parse_status(b"?? non-utf8-\xff.txt\0")?;
+    assert_eq!(parsed[0].path, Path::new(&name));
+    // APFS requires valid Unicode filenames; byte-preserving IO is exercised on Linux.
+    #[cfg(target_os = "linux")]
+    {
+        fs::write(r.path().join(&name), "text\n")?;
+        let change = r
+            .repo
+            .status()?
+            .changes
+            .into_iter()
+            .find(|c| c.path == Path::new(&name))
+            .unwrap();
+        r.exec(Operation::Stage(change))?;
+        r.exec(Operation::Commit("raw path".into()))?;
+        assert!(r.repo.status()?.changes.is_empty());
+    }
+    r.git(&["config", "core.filemode", "true"]);
+    fs::set_permissions(r.path().join("code.php"), fs::Permissions::from_mode(0o755))?;
+    let change = r.change("code.php");
+    assert!(r.repo.patch(&change, Area::Worktree)?.hunks.is_empty());
+    r.exec(Operation::Stage(change))?;
+    r.exec(Operation::Unstage(r.change("code.php")))?;
+    r.write(
+        "deny-ssh.sh",
+        "echo 'Permission denied (publickey) - test transport' >&2\nexit 255\n",
+    );
+    // Use Git's per-repository SSH configuration, without touching process-global credentials.
+    r.git(&["config", "core.sshCommand", "sh ./deny-ssh.sh"]);
+    r.git(&[
+        "remote",
+        "add",
+        "auth-test",
+        "ssh://fixture.invalid/repository.git",
+    ]);
+    let error = r
+        .exec(Operation::Fetch("auth-test".into()))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Permission denied"), "{error}");
+    assert!(r.repo.status()?.upstream.is_none());
+    Ok(())
+}

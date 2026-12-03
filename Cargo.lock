@@ -6085,6 +6085,7 @@ name = "storm-git"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "sha2 0.10.9",
  "storm-platform",
  "tempfile",
 ]
@@ -6110,6 +6111,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "dirs 6.0.0",
+ "nix",
  "serde_json",
  "storm-core",
  "tempfile",
