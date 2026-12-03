@@ -1,5 +1,9 @@
-//! Small stdio LSP client for the vertical prototype. Protocol I/O never runs on the UI thread.
+//! Stdio LSP transport. Blocking work belongs on a background executor.
+mod edits;
+mod hub;
 use anyhow::{Context, Result, bail, ensure};
+pub use edits::*;
+pub use hub::*;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -12,7 +16,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use storm_core::DocumentSnapshot;
 use url::Url;
@@ -21,6 +25,8 @@ type Reply = Result<Value, String>;
 struct Shared {
     input: mpsc::SyncSender<Vec<u8>>,
     pending: Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
+    documents: Mutex<HashMap<String, DocumentSnapshot>>,
+    diagnostics: Mutex<HashMap<String, Value>>,
     alive: AtomicBool,
 }
 struct Process(Option<Child>);
@@ -39,13 +45,11 @@ struct Inner {
     _process: Process,
     next_id: AtomicU64,
     incremental: AtomicBool,
-    document: Mutex<Option<DocumentSnapshot>>,
+    capabilities: Mutex<Value>,
 }
 #[derive(Clone)]
 pub struct Client(Arc<Inner>);
-
 impl Client {
-    /// Call on a background executor after the user trusts the project.
     pub fn start(root: &Path, php: &Path, phpactor: &Path) -> Result<Self> {
         let mut command = if phpactor.extension().is_some_and(|ext| ext == "phar") {
             let mut command = Command::new(php);
@@ -54,19 +58,31 @@ impl Client {
         } else {
             Command::new(phpactor)
         };
+        command.arg("language-server");
+        Self::spawn(root, command, json!({}))
+    }
+    /// Call only after project trust, on a background executor.
+    pub fn spawn(root: &Path, mut command: Command, initialization_options: Value) -> Result<Self> {
         let mut child = command
-            .arg("language-server")
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .context("Cannot start Phpactor; configure php_executable and phpactor_executable")?;
-        let mut input = child.stdin.take().context("Missing Phpactor stdin")?;
-        let output = child.stdout.take().context("Missing Phpactor stdout")?;
-        let mut stderr = child.stderr.take().context("Missing Phpactor stderr")?;
+            .context("Cannot start language server")?;
+        let mut input = child.stdin.take().context("Missing server stdin")?;
+        let output = child.stdout.take().context("Missing server stdout")?;
+        let mut stderr = child.stderr.take().context("Missing server stderr")?;
         let process = Process(Some(child));
-        let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(64);
+        let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(256);
+        let shared = Arc::new(Shared {
+            input: input_tx,
+            pending: Mutex::new(HashMap::new()),
+            documents: Mutex::new(HashMap::new()),
+            diagnostics: Mutex::new(HashMap::new()),
+            alive: AtomicBool::new(true),
+        });
+        let writer_shared = Arc::downgrade(&shared);
         thread::Builder::new()
             .name("storm-lsp-writer".into())
             .spawn(move || {
@@ -76,21 +92,20 @@ impl Client {
                         .and_then(|_| input.flush())
                         .is_err()
                     {
+                        if let Some(shared) = writer_shared.upgrade() {
+                            shared.alive.store(false, Ordering::Release);
+                        }
                         break;
                     }
                 }
             })?;
-        let shared = Arc::new(Shared {
-            input: input_tx,
-            pending: Mutex::new(HashMap::new()),
-            alive: AtomicBool::new(true),
-        });
         let reader_shared = shared.clone();
         thread::Builder::new()
             .name("storm-lsp-reader".into())
             .spawn(move || {
                 let result = read_loop(BufReader::new(output), &reader_shared);
                 reader_shared.alive.store(false, Ordering::Release);
+                reader_shared.diagnostics.lock().unwrap().clear();
                 let error = result
                     .err()
                     .map(|e| format!("{e:#}"))
@@ -98,13 +113,13 @@ impl Client {
                 for (_, sender) in reader_shared.pending.lock().unwrap().drain() {
                     let _ = sender.send(Err(error.clone()));
                 }
-                tracing::info!(%error, "Phpactor transport stopped");
+                tracing::info!(%error, "LSP transport stopped");
             })?;
         thread::Builder::new().name("storm-lsp-stderr".into()).spawn(move || {
             let mut buffer = [0; 4096];
             while let Ok(count) = stderr.read(&mut buffer) {
                 if count == 0 { break; }
-                tracing::debug!(message = %String::from_utf8_lossy(&buffer[..count]), "Phpactor stderr");
+                tracing::debug!(message = %String::from_utf8_lossy(&buffer[..count]), "LSP stderr");
             }
         })?;
         let client = Self(Arc::new(Inner {
@@ -112,17 +127,23 @@ impl Client {
             _process: process,
             next_id: AtomicU64::new(1),
             incremental: AtomicBool::new(false),
-            document: Mutex::new(None),
+            capabilities: Mutex::new(Value::Null),
         }));
         let uri = file_uri(root)?;
         let result = client.request("initialize", json!({
-            "processId": std::process::id(), "rootUri": uri,
-            "workspaceFolders": [{"uri": uri, "name": root.file_name().unwrap_or_default().to_string_lossy()}],
-            "capabilities": {
+            "processId":std::process::id(), "rootUri":uri,
+            "workspaceFolders":[{"uri":uri,"name":root.file_name().unwrap_or_default().to_string_lossy()}],
+            "initializationOptions":initialization_options,
+            "capabilities":{
                 "general":{"positionEncodings":["utf-16"]},
-                "textDocument":{"completion":{"completionItem":{"snippetSupport":false}}},
-                "workspace":{"configuration":true, "workspaceFolders":true}
-            },
+                "textDocument":{
+                    "completion":{"completionItem":{"snippetSupport":false}},
+                    "hover":{"contentFormat":["markdown","plaintext"]},
+                    "publishDiagnostics":{"versionSupport":true},
+                    "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","refactor","source"]}}},
+                    "rename":{"prepareSupport":true}},
+                "workspace":{"configuration":true,"workspaceFolders":true,
+                    "workspaceEdit":{"documentChanges":true,"failureHandling":"transactional"}}},
             "clientInfo":{"name":"storm.rs","version":"0.1.0"}
         }))?;
         ensure!(
@@ -131,11 +152,9 @@ impl Client {
                 .and_then(Value::as_str)
                 .unwrap_or("utf-16")
                 == "utf-16",
-            "Phpactor selected an unsupported position encoding"
+            "Unsupported position encoding"
         );
-        let sync = result
-            .pointer("/capabilities/textDocumentSync")
-            .context("Server does not advertise document synchronization")?;
+        let sync = &result["capabilities"]["textDocumentSync"];
         let kind = sync
             .as_u64()
             .or_else(|| sync.get("change").and_then(Value::as_u64))
@@ -145,124 +164,195 @@ impl Client {
             "Server does not support document changes"
         );
         client.0.incremental.store(kind == 2, Ordering::Release);
+        *client.0.capabilities.lock().unwrap() = result["capabilities"].clone();
         client.notify("initialized", json!({}))?;
-        tracing::info!("Phpactor initialized");
         Ok(client)
     }
-
     pub fn is_alive(&self) -> bool {
         self.0.shared.alive.load(Ordering::Acquire)
     }
-
+    pub fn supports(&self, method: &str) -> bool {
+        let key = match method {
+            "textDocument/completion" => "completionProvider",
+            "textDocument/hover" => "hoverProvider",
+            "textDocument/definition" => "definitionProvider",
+            "textDocument/references" => "referencesProvider",
+            "textDocument/signatureHelp" => "signatureHelpProvider",
+            "textDocument/documentSymbol" => "documentSymbolProvider",
+            "workspace/symbol" => "workspaceSymbolProvider",
+            "textDocument/rename" | "textDocument/prepareRename" => "renameProvider",
+            "textDocument/codeAction" | "codeAction/resolve" => "codeActionProvider",
+            _ => return false,
+        };
+        let caps = self.0.capabilities.lock().unwrap();
+        !caps[key].is_null() && caps[key] != false
+    }
+    pub fn sync(&self, document: &DocumentSnapshot) -> Result<()> {
+        ensure!(self.is_alive(), "Language server is not running");
+        let uri = file_uri(&document.path)?;
+        let mut docs = self.0.shared.documents.lock().unwrap();
+        if let Some(previous) = docs.get(&uri) {
+            ensure!(
+                document.id != previous.id || document.version >= previous.version,
+                "Obsolete document request"
+            );
+            if previous.id == document.id
+                && document.text == previous.text
+                && document.version == previous.version
+            {
+                return Ok(());
+            }
+            let change = if self.0.incremental.load(Ordering::Acquire) {
+                let (line, character) = utf16_position(&previous.text, previous.text.len())?;
+                json!({"range":{"start":{"line":0,"character":0},"end":{"line":line,"character":character}},"text":document.text.as_ref()})
+            } else {
+                json!({"text":document.text.as_ref()})
+            };
+            self.notify("textDocument/didChange", json!({"textDocument":{"uri":uri,"version":document.version.0},"contentChanges":[change]}))?;
+        } else {
+            self.notify("textDocument/didOpen", json!({"textDocument":{"uri":uri,"languageId":language_id(&document.path),"version":document.version.0,"text":document.text.as_ref()}}))?;
+        }
+        self.0.shared.diagnostics.lock().unwrap().remove(&uri);
+        docs.insert(uri, document.clone());
+        Ok(())
+    }
+    pub fn close_except(&self, paths: &[std::path::PathBuf]) {
+        let mut docs = self.0.shared.documents.lock().unwrap();
+        docs.retain(|uri, doc| {
+            if paths.contains(&doc.path) {
+                return true;
+            }
+            let _ = self.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}));
+            self.0.shared.diagnostics.lock().unwrap().remove(uri);
+            false
+        });
+    }
+    pub fn did_save(&self, document: &DocumentSnapshot) -> Result<()> {
+        self.sync(document)?;
+        self.notify(
+            "textDocument/didSave",
+            json!({"textDocument":{"uri":file_uri(&document.path)?},"text":document.text.as_ref()}),
+        )
+    }
+    pub fn diagnostics(&self) -> HashMap<String, Value> {
+        self.0.shared.diagnostics.lock().unwrap().clone()
+    }
     pub fn completion(&self, document: DocumentSnapshot, offset: usize) -> Result<Value> {
         let (line, character) = utf16_position(&document.text, offset)?;
-        let mut current = self.0.document.lock().unwrap();
-        let uri = file_uri(&document.path)?;
-        if let Some(previous) = current.as_ref() {
-            if previous.id == document.id {
-                ensure!(
-                    document.version >= previous.version,
-                    "Obsolete completion request"
-                );
-                if document.text != previous.text {
-                    // A whole-document range is a valid incremental edit. Phpactor
-                    // registers its incremental listener when it advertises kind 2.
-                    let change = if self.0.incremental.load(Ordering::Acquire) {
-                        let (line, character) =
-                            utf16_position(&previous.text, previous.text.len())?;
-                        json!({"range":{"start":{"line":0,"character":0},"end":{"line":line,"character":character}}, "text":document.text.as_ref()})
-                    } else {
-                        json!({"text":document.text.as_ref()})
-                    };
-                    self.notify(
-                        "textDocument/didChange",
-                        json!({
-                            "textDocument":{"uri":uri,"version":document.version.0},
-                            "contentChanges":[change]
-                        }),
-                    )?;
-                }
-            } else {
-                self.notify(
-                    "textDocument/didClose",
-                    json!({"textDocument":{"uri":file_uri(&previous.path)?}}),
-                )?;
-                self.open(&document, &uri)?;
-            }
-        } else {
-            self.open(&document, &uri)?;
-        }
-        *current = Some(document);
-        let value = self.request(
+        let value = self.document_request(
+            &document,
             "textDocument/completion",
-            json!({
-                "textDocument":{"uri":uri}, "position":{"line":line,"character":character},
-                "context":{"triggerKind":1}
-            }),
+            json!({"position":{"line":line,"character":character},"context":{"triggerKind":1}}),
         )?;
         Ok(if value.is_null() { json!([]) } else { value })
     }
-
-    fn open(&self, document: &DocumentSnapshot, uri: &str) -> Result<()> {
-        self.notify("textDocument/didOpen", json!({"textDocument":{
-            "uri":uri,"languageId":"php","version":document.version.0,"text":document.text.as_ref()
-        }}))
+    pub fn document_request(
+        &self,
+        document: &DocumentSnapshot,
+        method: &str,
+        mut params: Value,
+    ) -> Result<Value> {
+        self.sync(document)?;
+        params["textDocument"] = json!({"uri":file_uri(&document.path)?});
+        self.request_guarded(method, params, Some(document))
     }
-    fn notify(&self, method: &str, params: Value) -> Result<()> {
+    pub fn notify(&self, method: &str, params: Value) -> Result<()> {
         send(
             &self.0.shared,
             &json!({"jsonrpc":"2.0","method":method,"params":params}),
         )
     }
-    fn request(&self, method: &str, params: Value) -> Result<Value> {
-        ensure!(self.is_alive(), "Phpactor is not running");
+    pub fn request(&self, method: &str, params: Value) -> Result<Value> {
+        self.request_guarded(method, params, None)
+    }
+    fn request_guarded(
+        &self,
+        method: &str,
+        params: Value,
+        document: Option<&DocumentSnapshot>,
+    ) -> Result<Value> {
+        ensure!(self.is_alive(), "Language server is not running");
         let id = self.0.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::channel();
         self.0.shared.pending.lock().unwrap().insert(id, sender);
-        if let Err(error) = send(
-            &self.0.shared,
-            &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
-        ) {
-            self.0.shared.pending.lock().unwrap().remove(&id);
-            return Err(error);
-        }
-        let result = receiver.recv_timeout(Duration::from_secs(20));
-        self.0.shared.pending.lock().unwrap().remove(&id);
-        match result {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(error)) => bail!("{error}"),
-            Err(_) => {
-                let _ = self.notify("$/cancelRequest", json!({"id":id}));
-                bail!("Phpactor request timed out: {method}")
+        let result = (|| {
+            send(
+                &self.0.shared,
+                &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                if let Some(doc) = document {
+                    let docs = self.0.shared.documents.lock().unwrap();
+                    ensure!(
+                        docs.get(&file_uri(&doc.path)?).is_some_and(
+                            |current| current.id == doc.id && current.version == doc.version
+                        ),
+                        "Obsolete language response"
+                    );
+                }
+                ensure!(self.is_alive(), "Language server stopped");
+                ensure!(Instant::now() < deadline, "LSP request timed out: {method}");
+                match receiver.recv_timeout(Duration::from_millis(25)) {
+                    Ok(Ok(value)) => return Ok(value),
+                    Ok(Err(error)) => bail!("{error}"),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => bail!("Server disconnected"),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
             }
+        })();
+        self.0.shared.pending.lock().unwrap().remove(&id);
+        if result.is_err() {
+            let _ = self.notify("$/cancelRequest", json!({"id":id}));
         }
+        result
     }
 }
-
 fn send(shared: &Shared, value: &Value) -> Result<()> {
-    let bytes = serde_json::to_vec(value)?;
     shared
         .input
-        .try_send(bytes)
-        .context("Phpactor write queue is full or closed")
+        .try_send(serde_json::to_vec(value)?)
+        .context("LSP write queue is full or closed")
 }
 fn read_loop(mut reader: impl BufRead, shared: &Shared) -> Result<()> {
     while let Some(value) = read_message(&mut reader)? {
         if let Some(method) = value.get("method").and_then(Value::as_str) {
             if let Some(id) = value.get("id") {
                 let response = match method {
-                    "workspace/configuration" => json!({"jsonrpc":"2.0","id":id,"result":
-                        value.pointer("/params/items").and_then(Value::as_array).map(|items|vec![Value::Null;items.len()]).unwrap_or_default()}),
+                    "workspace/configuration" => {
+                        json!({"jsonrpc":"2.0","id":id,"result":value.pointer("/params/items").and_then(Value::as_array).map(|items|vec![Value::Null;items.len()]).unwrap_or_default()})
+                    }
                     "window/workDoneProgress/create"
                     | "client/registerCapability"
                     | "client/unregisterCapability" => {
                         json!({"jsonrpc":"2.0","id":id,"result":null})
+                    }
+                    "workspace/applyEdit" => {
+                        json!({"jsonrpc":"2.0","id":id,"result":{"applied":false,"failureReason":"Use a code action returning an edit for preview"}})
                     }
                     _ => {
                         json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unsupported client request"}})
                     }
                 };
                 send(shared, &response)?;
+            } else if method == "textDocument/publishDiagnostics" {
+                let params = &value["params"];
+                if let Some(uri) = params["uri"].as_str() {
+                    let docs = shared.documents.lock().unwrap();
+                    if let Some(doc) = docs.get(uri)
+                        && params["version"]
+                            .as_u64()
+                            .is_none_or(|v| v == doc.version.0)
+                    {
+                        let mut params = params.clone();
+                        params["version"] = json!(doc.version.0);
+                        shared
+                            .diagnostics
+                            .lock()
+                            .unwrap()
+                            .insert(uri.to_string(), params);
+                    }
+                }
             }
         } else if let Some(id) = value.get("id").and_then(Value::as_u64)
             && let Some(sender) = shared.pending.lock().unwrap().remove(&id)
@@ -303,7 +393,7 @@ fn read_message(reader: &mut impl BufRead) -> Result<Option<Value>> {
     reader.read_exact(&mut bytes)?;
     Ok(Some(serde_json::from_slice(&bytes)?))
 }
-fn file_uri(path: &Path) -> Result<String> {
+pub fn file_uri(path: &Path) -> Result<String> {
     Ok(Url::from_file_path(path)
         .map_err(|_| anyhow::anyhow!("Expected absolute path"))?
         .to_string())
