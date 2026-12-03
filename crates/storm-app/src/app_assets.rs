@@ -2,7 +2,7 @@ use gpui_kit::{AssetSource, SharedString, assets};
 use std::borrow::Cow;
 
 assets::icon_assets!(
-    FileIcons,
+    WorkspaceIcons,
     [
         FileCode,
         Braces,
@@ -14,15 +14,16 @@ assets::icon_assets!(
         GitBranch,
         Container,
         Database,
-        Package
+        Package,
+        X
     ]
 );
 
-/// Keep the component bundle and embed only the extra file-tree icons we use.
+/// Keep the component bundle and embed only the extra workspace icons we use.
 pub struct AppAssets;
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = FileIcons.load(path)? {
+        if let Some(bytes) = WorkspaceIcons.load(path)? {
             return Ok(Some(bytes));
         }
         assets::Assets.load(path)
@@ -30,7 +31,7 @@ impl AssetSource for AppAssets {
 
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
         let mut paths = assets::Assets.list(path)?;
-        paths.extend(FileIcons.list(path)?);
+        paths.extend(WorkspaceIcons.list(path)?);
         paths.sort();
         paths.dedup();
         Ok(paths)

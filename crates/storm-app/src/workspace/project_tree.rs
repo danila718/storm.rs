@@ -80,7 +80,15 @@ pub(super) fn file_icon(path: &Path, dark: bool) -> (IconName, u32) {
     if name.starts_with(".git") {
         return (IconName::GitBranch, orange);
     }
-    if name == "dockerfile" || name.starts_with("docker-compose.") || name.starts_with("compose.") {
+    if name == "dockerfile"
+        || name.starts_with("dockerfile.")
+        || name.ends_with(".dockerfile")
+        || name == "containerfile"
+        || name.starts_with("containerfile.")
+        || name.ends_with(".containerfile")
+        || name.starts_with("docker-compose.")
+        || name.starts_with("compose.")
+    {
         return (IconName::Container, blue);
     }
     if name.ends_with(".lock") || name.ends_with("-lock.json") || name.ends_with("-lock.yaml") {
@@ -92,7 +100,9 @@ pub(super) fn file_icon(path: &Path, dark: bool) -> (IconName, u32) {
     ) {
         return (IconName::Package, amber);
     }
-    if name.starts_with(".env")
+    if name == ".env"
+        || name.starts_with(".env.")
+        || name.ends_with(".env")
         || matches!(
             name.as_str(),
             ".editorconfig" | ".npmrc" | ".prettierrc" | ".eslintrc"
@@ -111,7 +121,7 @@ pub(super) fn file_icon(path: &Path, dark: bool) -> (IconName, u32) {
         "go" | "c" | "h" | "cpp" | "hpp" | "java" | "kt" | "swift" | "cs" => {
             (IconName::FileCode, blue)
         }
-        "json" => (IconName::Braces, amber),
+        "json" | "jsonc" => (IconName::Braces, amber),
         "toml" | "yaml" | "yml" | "ini" | "conf" => (IconName::Settings2, muted),
         "sql" | "sqlite" | "db" => (IconName::Database, blue),
         "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "ico" => (IconName::Image, green),

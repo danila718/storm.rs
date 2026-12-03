@@ -1,7 +1,7 @@
 use super::project_tree::{file_icon, visible_entries};
 use super::*;
 use component::{
-    Icon, StyledExt,
+    Disableable, Icon, StyledExt,
     dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter},
     input::{Input, InputState},
     tooltip::Tooltip,
@@ -657,15 +657,51 @@ impl Workspace {
                     }
                 );
                 let selected = self.active[group].as_ref() == Some(&document);
-                Button::new(("tab", document.entity_id()))
-                    .ghost()
-                    .small()
-                    .label(label)
-                    .selected(selected)
-                    .tooltip(doc.path.display().to_string())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.activate(document.clone(), None, window, cx)
-                    }))
+                let (icon, color) = file_icon(&doc.path, cx.theme().is_dark());
+                let close_label = format!(
+                    "Close {}",
+                    doc.path.file_name().unwrap_or_default().to_string_lossy()
+                );
+                let close_document = document.clone();
+                // Sibling buttons keep closing an inactive tab independent of activation.
+                div()
+                    .id(("file-tab", document.entity_id()))
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .h_8()
+                    .pr_1()
+                    .border_b_2()
+                    .border_color(if selected {
+                        cx.theme().primary
+                    } else {
+                        transparent_black()
+                    })
+                    .when(selected, |tab| tab.bg(cx.theme().accent))
+                    .child(
+                        Button::new(("tab", document.entity_id()))
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(icon).size_4().text_color(rgb(color)))
+                            .label(label)
+                            .selected(selected)
+                            .tooltip(doc.path.display().to_string())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate(document.clone(), None, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(("close-tab", close_document.entity_id()))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .accessibility_label(close_label.clone())
+                            .tooltip(close_label)
+                            .disabled(self.saving || self.restoring || self.closing)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_document(close_document.clone(), window, cx);
+                            })),
+                    )
             })
             .collect();
         let current = self.active[group].clone();

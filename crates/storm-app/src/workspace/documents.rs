@@ -785,12 +785,24 @@ impl Workspace {
         cx.notify();
     }
     pub(super) fn close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
-        }
         let Some(document) = self.document.clone() else {
             return;
         };
+        self.close_document(document, window, cx);
+    }
+    pub(super) fn close_document(
+        &mut self,
+        document: Entity<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving
+            || self.restoring
+            || self.closing
+            || !self.tabs.iter().any(|tab| tab.document == document)
+        {
+            return;
+        }
         if !document.read(cx).dirty(cx)
             && !self
                 .tabs
@@ -802,16 +814,22 @@ impl Workspace {
         }
         let prompt = window.prompt(
             PromptLevel::Warning,
-            "Close unsaved document?",
+            &format!("Close unsaved {}?", document.read(cx).path.file_name().unwrap_or_default().to_string_lossy()),
             Some("Save keeps this tab open until the write completes. Discard removes this draft from recovery."),
             &["Cancel", "Save", "Discard"],
             cx,
         );
+        let generation = self.generation;
         cx.spawn_in(window, async move |owner, cx| {
             let answer = prompt.await;
             let _ = cx.update(|window, cx| {
                 owner.update(cx, |this, cx| {
-                    if this.saving {
+                    if this.saving
+                        || this.restoring
+                        || this.closing
+                        || this.generation != generation
+                        || !this.tabs.iter().any(|tab| tab.document == document)
+                    {
                         return;
                     }
                     match answer {
