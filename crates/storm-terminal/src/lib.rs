@@ -1,10 +1,17 @@
-//! One PTY and terminal emulator, with no dependency on GPUI.
+//! PTY sessions and terminal protocols; no window-system dependency.
+pub mod input;
+mod screen;
+pub use alacritty_terminal::{selection::SelectionType, vte::ansi::CursorShape};
+pub use screen::{Cell, Screen};
+
 use alacritty_terminal::{
     Term,
-    event::{Event, EventListener},
+    event::{Event, EventListener, WindowSize},
     grid::{Dimensions, Scroll},
-    term::{Config, Osc52, TermMode, cell::Flags},
-    vte::ansi::{Color, NamedColor, Processor},
+    index::{Column, Line, Point, Side},
+    selection::Selection,
+    term::{Config, Osc52},
+    vte::ansi::{Processor, Rgb},
 };
 use anyhow::{Context, Result, bail};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -20,6 +27,8 @@ use std::{
     time::Duration,
 };
 
+pub const SCROLLBACK_LINES: usize = 5000;
+pub const MAX_INPUT_BYTES: usize = 1024 * 1024;
 #[derive(Clone, Copy)]
 struct Size {
     columns: usize,
@@ -36,53 +45,75 @@ impl Dimensions for Size {
         self.columns
     }
 }
-enum Command {
-    Write(Vec<u8>),
-    Resize(Size),
-    Scroll(i32),
+#[derive(Default)]
+struct Metadata {
+    title: String,
+    exit_status: Option<String>,
+    error: Option<String>,
 }
-struct Listener(mpsc::SyncSender<Command>);
+enum Command {
+    Resize(Size),
+    Scroll(Scroll),
+    Select {
+        row: usize,
+        column: usize,
+        right: bool,
+        kind: Option<SelectionType>,
+    },
+    ClearSelection,
+    Copy(async_channel::Sender<Option<String>>),
+}
+struct Listener {
+    input: mpsc::SyncSender<Vec<u8>>,
+    metadata: Arc<Mutex<Metadata>>,
+    size: Arc<Mutex<Size>>,
+}
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        if let Event::PtyWrite(text) = event {
-            let _ = self.0.try_send(Command::Write(text.into_bytes()));
-        }
-    }
-}
-#[derive(Clone, Debug)]
-pub struct Cell {
-    pub row: usize,
-    pub column: usize,
-    pub text: String,
-    pub foreground: u32,
-    pub background: u32,
-    pub bold: bool,
-}
-#[derive(Clone, Debug, Default)]
-pub struct Screen {
-    pub cells: Vec<Cell>,
-    pub cursor: Option<(usize, usize)>,
-    pub app_cursor: bool,
-    pub bracketed_paste: bool,
-    pub exited: bool,
-}
-impl Screen {
-    pub fn text(&self) -> String {
-        let mut text = String::new();
-        let mut row = 0;
-        for cell in &self.cells {
-            while row < cell.row {
-                text.push('\n');
-                row += 1;
+        let reply = match event {
+            Event::PtyWrite(text) => Some(text),
+            Event::Title(title) => {
+                self.metadata.lock().unwrap().title = title
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(128)
+                    .collect();
+                None
             }
-            text.push_str(&cell.text);
+            Event::ResetTitle => {
+                self.metadata.lock().unwrap().title.clear();
+                None
+            }
+            Event::ColorRequest(index, reply) => {
+                let rgb = screen::color_index(index);
+                Some(reply(Rgb {
+                    r: (rgb >> 16) as u8,
+                    g: (rgb >> 8) as u8,
+                    b: rgb as u8,
+                }))
+            }
+            Event::TextAreaSizeRequest(reply) => {
+                let size = self.size.lock().unwrap();
+                Some(reply(WindowSize {
+                    num_lines: size.rows as u16,
+                    num_cols: size.columns as u16,
+                    cell_width: 8,
+                    cell_height: 18,
+                }))
+            }
+            _ => None,
+        };
+        if let Some(reply) = reply {
+            let _ = self.input.try_send(reply.into_bytes());
         }
-        text
     }
 }
+
+/// The UI only clones an immutable published screen, never locks the emulator.
 pub struct Session {
-    terminal: Arc<Mutex<Term<Listener>>>,
+    screen: Arc<Mutex<Arc<Screen>>>,
     commands: mpsc::SyncSender<Command>,
+    input: mpsc::SyncSender<Vec<u8>>,
     stop: Arc<AtomicBool>,
     exited: Arc<AtomicBool>,
     updates: async_channel::Receiver<()>,
@@ -101,103 +132,198 @@ impl Session {
         let mut command = CommandBuilder::new(shell);
         command.cwd(root);
         command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
         let mut child = pair.slave.spawn_command(command).context("Start shell")?;
         drop(pair.slave);
-        let (commands, receiver) = mpsc::sync_channel(64);
+        let (commands, receiver) = mpsc::sync_channel(256);
+        // Bounded independently: a blocked PTY write cannot block resize or selection.
+        let (input, input_rx) = mpsc::sync_channel::<Vec<u8>>(16);
         let (updates_tx, updates) = async_channel::bounded(1);
+        let metadata = Arc::new(Mutex::new(Metadata::default()));
+        let shared_size = Arc::new(Mutex::new(size));
         let terminal = Arc::new(Mutex::new(Term::new(
             Config {
-                scrolling_history: 2000,
+                scrolling_history: SCROLLBACK_LINES,
                 osc52: Osc52::Disabled,
                 ..Config::default()
             },
             &size,
-            Listener(commands.clone()),
+            Listener {
+                input: input.clone(),
+                metadata: metadata.clone(),
+                size: shared_size.clone(),
+            },
         )));
+        let screen = Arc::new(Mutex::new(Arc::new(screen::snapshot(
+            &*terminal.lock().unwrap(),
+        ))));
         let stop = Arc::new(AtomicBool::new(false));
         let exited = Arc::new(AtomicBool::new(false));
+        let dirty = Arc::new(AtomicBool::new(true));
+
         let read_terminal = terminal.clone();
-        let read_updates = updates_tx.clone();
-        let read_exited = exited.clone();
+        let read_dirty = dirty.clone();
+        let read_metadata = metadata.clone();
+        let read_stop = stop.clone();
         thread::spawn(move || {
             let mut parser: Processor = Processor::new();
             let mut bytes = [0; 8192];
-            loop {
+            while !read_stop.load(Ordering::Acquire) {
                 match reader.read(&mut bytes) {
                     Ok(0) => break,
                     Ok(count) => {
                         parser.advance(&mut *read_terminal.lock().unwrap(), &bytes[..count]);
-                        let _ = read_updates.try_send(());
+                        read_dirty.store(true, Ordering::Release);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
+                    Err(error) => {
+                        // Unix PTYs commonly report EIO after the slave closes.
+                        if error.raw_os_error() != Some(5) {
+                            read_metadata.lock().unwrap().error =
+                                Some(format!("PTY read: {error}"));
+                            read_dirty.store(true, Ordering::Release);
+                        }
+                        break;
+                    }
                 }
             }
-            read_exited.store(true, Ordering::Release);
-            let _ = read_updates.try_send(());
         });
         let supervisor_stop = stop.clone();
         let supervisor_exited = exited.clone();
-        let supervisor_updates = updates_tx.clone();
+        let supervisor_dirty = dirty.clone();
+        let supervisor_metadata = metadata.clone();
         thread::spawn(move || {
-            while !supervisor_stop.load(Ordering::Acquire) {
-                if matches!(child.try_wait(), Ok(Some(_))) {
-                    break;
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Ok(status),
+                    Err(error) => break Err(error),
+                    _ => {}
                 }
-                thread::sleep(Duration::from_millis(50));
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+                if supervisor_stop.load(Ordering::Acquire) {
+                    let _ = child.kill();
+                    break child.wait();
+                }
+                thread::sleep(Duration::from_millis(25));
+            };
+            supervisor_metadata.lock().unwrap().exit_status = Some(match status {
+                Ok(status) => status.signal().map_or_else(
+                    || format!("Exit code {}", status.exit_code()),
+                    |signal| format!("Signal: {signal}"),
+                ),
+                Err(error) => format!("Wait failed: {error}"),
+            });
             supervisor_exited.store(true, Ordering::Release);
-            let _ = supervisor_updates.try_send(());
+            supervisor_dirty.store(true, Ordering::Release);
         });
-        let worker_terminal = terminal.clone();
-        let worker_stop = stop.clone();
-        let worker_exited = exited.clone();
+        let writer_stop = stop.clone();
+        let writer_exited = exited.clone();
+        let writer_dirty = dirty.clone();
+        let writer_metadata = metadata.clone();
         thread::spawn(move || {
-            while !worker_stop.load(Ordering::Acquire) && !worker_exited.load(Ordering::Acquire) {
-                match receiver.recv_timeout(Duration::from_millis(50)) {
-                    Ok(Command::Write(bytes)) => {
-                        worker_terminal
-                            .lock()
-                            .unwrap()
-                            .scroll_display(Scroll::Bottom);
-                        if writer
-                            .write_all(&bytes)
-                            .and_then(|_| writer.flush())
-                            .is_err()
-                        {
+            while !writer_stop.load(Ordering::Acquire) && !writer_exited.load(Ordering::Acquire) {
+                match input_rx.recv_timeout(Duration::from_millis(25)) {
+                    Ok(bytes) => {
+                        if let Err(error) = writer.write_all(&bytes).and_then(|_| writer.flush()) {
+                            writer_metadata.lock().unwrap().error =
+                                Some(format!("PTY write: {error}"));
+                            writer_dirty.store(true, Ordering::Release);
                             break;
                         }
-                    }
-                    Ok(Command::Resize(size)) => {
-                        // Both emulator and PTY resize on the worker, never on the UI thread.
-                        worker_terminal.lock().unwrap().resize(size);
-                        if let Err(error) = pair.master.resize(pty_size(size)) {
-                            tracing::warn!(%error, "PTY resize failed");
-                        }
-                        let _ = updates_tx.try_send(());
-                    }
-                    Ok(Command::Scroll(lines)) => {
-                        worker_terminal
-                            .lock()
-                            .unwrap()
-                            .scroll_display(Scroll::Delta(lines));
-                        let _ = updates_tx.try_send(());
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
-            worker_stop.store(true, Ordering::Release);
-            drop(writer);
-            drop(pair.master);
-            worker_exited.store(true, Ordering::Release);
-            let _ = updates_tx.try_send(());
+        });
+        let worker_terminal = terminal.clone();
+        let worker_stop = stop.clone();
+        let worker_dirty = dirty.clone();
+        let worker_metadata = metadata.clone();
+        thread::spawn(move || {
+            // Keep selection, scrolling and resizing available after process exit.
+            while !worker_stop.load(Ordering::Acquire) {
+                let command = match receiver.recv_timeout(Duration::from_millis(25)) {
+                    Ok(command) => command,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+                match command {
+                    Command::Resize(size) => {
+                        worker_terminal.lock().unwrap().resize(size);
+                        *shared_size.lock().unwrap() = size;
+                        if let Err(error) = pair.master.resize(pty_size(size)) {
+                            worker_metadata.lock().unwrap().error =
+                                Some(format!("PTY resize: {error}"));
+                        }
+                    }
+                    Command::Scroll(scroll) => {
+                        worker_terminal.lock().unwrap().scroll_display(scroll)
+                    }
+                    Command::ClearSelection => worker_terminal.lock().unwrap().selection = None,
+                    Command::Select {
+                        row,
+                        column,
+                        right,
+                        kind,
+                    } => {
+                        let mut term = worker_terminal.lock().unwrap();
+                        let point = Point::new(
+                            Line(
+                                row.min(term.screen_lines() - 1) as i32
+                                    - term.grid().display_offset() as i32,
+                            ),
+                            Column(column.min(term.columns() - 1)),
+                        );
+                        let side = if right { Side::Right } else { Side::Left };
+                        if let Some(kind) = kind {
+                            term.selection = Some(Selection::new(kind, point, side));
+                        } else if let Some(selection) = &mut term.selection {
+                            selection.update(point, side);
+                        }
+                    }
+                    Command::Copy(reply) => {
+                        let _ =
+                            reply.try_send(worker_terminal.lock().unwrap().selection_to_string());
+                    }
+                }
+                worker_dirty.store(true, Ordering::Release);
+            }
+            // PTY reader/writer clones also own the master fd. Stop foreground jobs
+            // explicitly before dropping it, including a writer blocked by a TUI.
+            #[cfg(unix)]
+            if let Some(pid) = pair.master.process_group_leader().filter(|pid| *pid > 0) {
+                let _ = nix::sys::signal::killpg(
+                    nix::unistd::Pid::from_raw(pid),
+                    nix::sys::signal::Signal::SIGHUP,
+                );
+                let _ = nix::sys::signal::killpg(
+                    nix::unistd::Pid::from_raw(pid),
+                    nix::sys::signal::Signal::SIGKILL,
+                );
+            }
+        });
+        let publish_stop = stop.clone();
+        let publish_exited = exited.clone();
+        let published = screen.clone();
+        thread::spawn(move || {
+            while !publish_stop.load(Ordering::Acquire) {
+                if dirty.swap(false, Ordering::AcqRel) {
+                    let mut snapshot = screen::snapshot(&*terminal.lock().unwrap());
+                    let metadata = metadata.lock().unwrap();
+                    snapshot.title = metadata.title.clone();
+                    snapshot.exit_status = metadata.exit_status.clone();
+                    snapshot.error = metadata.error.clone();
+                    snapshot.exited = publish_exited.load(Ordering::Acquire);
+                    *published.lock().unwrap() = Arc::new(snapshot);
+                    let _ = updates_tx.try_send(());
+                }
+                thread::sleep(Duration::from_millis(16));
+            }
         });
         Ok(Self {
-            terminal,
+            screen,
             commands,
+            input,
             stop,
             exited,
             updates,
@@ -207,72 +333,62 @@ impl Session {
         self.updates.clone()
     }
     pub fn write(&self, bytes: Vec<u8>) -> Result<()> {
-        if bytes.len() > 65536 {
-            bail!("Paste is limited to 64 KiB in the prototype");
+        if bytes.len() > MAX_INPUT_BYTES {
+            bail!("Terminal input is limited to 1 MiB per paste");
         }
-        self.commands
-            .try_send(Command::Write(bytes))
-            .context("Terminal input queue is full or closed")
+        if self.exited.load(Ordering::Acquire) {
+            bail!("Shell has exited; start a new session or restart this one");
+        }
+        self.input
+            .try_send(bytes)
+            .context("Terminal input queue is full or closed")?;
+        self.scroll_bottom();
+        Ok(())
     }
     pub fn resize(&self, columns: usize, rows: usize) -> Result<()> {
-        self.commands
-            .try_send(Command::Resize(Size {
-                columns: columns.clamp(2, 500),
-                rows: rows.clamp(1, 200),
-            }))
-            .context("Terminal resize queue is full or closed")
+        self.command(Command::Resize(Size {
+            columns: columns.clamp(2, 500),
+            rows: rows.clamp(1, 200),
+        }))
     }
     pub fn scroll(&self, lines: i32) {
-        let _ = self.commands.try_send(Command::Scroll(lines));
+        let _ = self.command(Command::Scroll(Scroll::Delta(lines)));
     }
-    pub fn snapshot(&self) -> Screen {
-        let term = self.terminal.lock().unwrap();
-        let content = term.renderable_content();
-        let cursor = if content.mode.contains(TermMode::SHOW_CURSOR) && content.display_offset == 0
-        {
-            Some((
-                content.cursor.point.line.0.max(0) as usize,
-                content.cursor.point.column.0,
-            ))
-        } else {
-            None
-        };
-        let cells = content
-            .display_iter
-            .filter_map(|cell| {
-                let row = cell.point.line.0 + content.display_offset as i32;
-                if row < 0 || cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    return None;
-                }
-                let mut text = cell.c.to_string();
-                if let Some(extra) = cell.zerowidth() {
-                    text.extend(extra);
-                }
-                let mut foreground = color(cell.fg);
-                let mut background = color(cell.bg);
-                if cell.flags.contains(Flags::INVERSE) {
-                    std::mem::swap(&mut foreground, &mut background);
-                }
-                if cell.flags.contains(Flags::HIDDEN) {
-                    foreground = background;
-                }
-                Some(Cell {
-                    row: row as usize,
-                    column: cell.point.column.0,
-                    text,
-                    foreground,
-                    background,
-                    bold: cell.flags.contains(Flags::BOLD),
-                })
-            })
-            .collect();
-        Screen {
-            cells,
-            cursor,
-            app_cursor: content.mode.contains(TermMode::APP_CURSOR),
-            bracketed_paste: content.mode.contains(TermMode::BRACKETED_PASTE),
-            exited: self.exited.load(Ordering::Acquire),
-        }
+    pub fn scroll_bottom(&self) {
+        let _ = self.command(Command::Scroll(Scroll::Bottom));
+    }
+    pub fn scroll_top(&self) {
+        let _ = self.command(Command::Scroll(Scroll::Top));
+    }
+    pub fn clear_selection(&self) {
+        let _ = self.command(Command::ClearSelection);
+    }
+    pub fn select(
+        &self,
+        row: usize,
+        column: usize,
+        right: bool,
+        kind: Option<SelectionType>,
+    ) -> Result<()> {
+        self.command(Command::Select {
+            row,
+            column,
+            right,
+            kind,
+        })
+    }
+    pub fn copy_selection(&self) -> Result<async_channel::Receiver<Option<String>>> {
+        let (tx, rx) = async_channel::bounded(1);
+        self.command(Command::Copy(tx))?;
+        Ok(rx)
+    }
+    fn command(&self, command: Command) -> Result<()> {
+        self.commands
+            .try_send(command)
+            .context("Terminal control queue is full or closed")
+    }
+    pub fn snapshot(&self) -> Arc<Screen> {
+        self.screen.lock().unwrap().clone()
     }
 }
 impl Drop for Session {
@@ -284,76 +400,9 @@ fn pty_size(size: Size) -> PtySize {
     PtySize {
         rows: size.rows as u16,
         cols: size.columns as u16,
-        pixel_width: 0,
-        pixel_height: 0,
+        pixel_width: (size.columns * 8) as u16,
+        pixel_height: (size.rows * 18) as u16,
     }
 }
-fn color(value: Color) -> u32 {
-    const PALETTE: [u32; 16] = [
-        0x20232b, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xd7dae0, 0x676e7b,
-        0xff7a85, 0xb5e890, 0xffd68a, 0x85c7ff, 0xdf9aff, 0x80e0ef, 0xffffff,
-    ];
-    let index = match value {
-        Color::Spec(rgb) => {
-            return u32::from(rgb.r) << 16 | u32::from(rgb.g) << 8 | u32::from(rgb.b);
-        }
-        Color::Named(NamedColor::Background) => return 0x171a21,
-        Color::Named(name) => name as usize,
-        Color::Indexed(index) => usize::from(index),
-    };
-    if index < 16 {
-        return PALETTE[index];
-    }
-    if index < 232 {
-        let i = index - 16;
-        let channel = |x: usize| if x == 0 { 0 } else { 55 + x * 40 };
-        return ((channel(i / 36) << 16) | (channel(i / 6 % 6) << 8) | channel(i % 6)) as u32;
-    }
-    if index < 256 {
-        return ((8 + (index - 232) * 10) * 0x010101) as u32;
-    }
-    0xd7dae0
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn real_pty_resizes_accepts_input_and_interrupts_foreground_job() {
-        let temp = tempfile::tempdir().unwrap();
-        let session = Session::start(temp.path(), Path::new("/bin/sh")).unwrap();
-        session.resize(92, 17).unwrap();
-        session
-            .write(b"printf '\\033[31mCOLOR\\033[0m'; printf '\\n'; stty size; pwd\n".to_vec())
-            .unwrap();
-        wait_for(&session, |s| {
-            s.text().contains("17 92") && s.text().contains(&temp.path().display().to_string())
-        });
-        assert!(
-            session
-                .snapshot()
-                .cells
-                .iter()
-                .any(|c| c.text == "C" && c.foreground == 0xe06c75)
-        );
-        session.write(b"sleep 30\n".to_vec()).unwrap();
-        thread::sleep(Duration::from_millis(150));
-        session.write(vec![3]).unwrap();
-        session
-            .write(b"printf 'INTERRUPTED_OK\\n'\n".to_vec())
-            .unwrap();
-        wait_for(&session, |s| s.text().contains("\nINTERRUPTED_OK"));
-        session.write(b"exit\n".to_vec()).unwrap();
-        wait_for(&session, |s| s.exited);
-    }
-    fn wait_for(session: &Session, predicate: impl Fn(&Screen) -> bool) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if predicate(&session.snapshot()) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        panic!("PTY expectation failed: {}", session.snapshot().text());
-    }
-}
+mod tests;

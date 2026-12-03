@@ -15,6 +15,8 @@ storm.rs — нативная IDE на Rust с универсальной язы
 - [Этап 2: реализация и проверки](plans/0003-vertical-prototype.md).
 - [ADR-0003: документы и восстановление](adr/0003-project-editor-recovery.md).
 - [Этап 3: проект и редактор](plans/0004-project-editor.md).
+- [ADR-0004: терминальные сессии](adr/0004-terminal-sessions.md).
+- [Этап 4: полноценный терминал](plans/0005-terminal.md).
 
 ## Как разделяем ADR и планы
 

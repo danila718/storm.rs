@@ -6,7 +6,7 @@ const CELL_WIDTH: f32 = 8.;
 const CELL_HEIGHT: f32 = 18.;
 pub struct TerminalView {
     session: Session,
-    screen: Screen,
+    screen: std::sync::Arc<Screen>,
     focus: FocusHandle,
     dimensions: (usize, usize),
     error: Option<String>,
