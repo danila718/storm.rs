@@ -12,6 +12,8 @@ assets::icon_assets!(
         FileArchive,
         LockKeyhole,
         GitBranch,
+        FolderTree,
+        SquareTerminal,
         Container,
         Database,
         Package,

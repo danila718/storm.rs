@@ -7,8 +7,9 @@ pub(crate) use project_tree::file_icon;
 
 use crate::commands;
 use gpui_kit::{
+    assets::IconName,
     component::{
-        ActiveTheme, Selectable, Sizable, Theme, ThemeMode, WindowExt,
+        ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, WindowExt,
         button::{Button, ButtonVariants},
         command::{Command, CommandItem, CommandState},
         label::Label,
@@ -168,7 +169,14 @@ impl Workspace {
     }
 
     pub fn dispatch(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.restoring || self.closing || self.git_mutating {
+        let panel_command = matches!(
+            command,
+            CommandId::ToggleSidebar
+                | CommandId::ToggleBottomPanel
+                | CommandId::ShowTerminal
+                | CommandId::ShowGit
+        );
+        if self.closing || (self.restoring || self.git_mutating) && !panel_command {
             return;
         }
         match command {
@@ -626,6 +634,73 @@ impl Workspace {
             .on_click(move |_, window, cx| commands::dispatch(command, window, cx))
     }
 
+    fn tool_window_button(&self, command: CommandId, cx: &mut Context<Self>) -> Button {
+        let (id, label, icon, active, description) = match command {
+            CommandId::ToggleSidebar => (
+                "tool-project",
+                "Project",
+                IconName::FolderTree,
+                self.settings.sidebar_visible && !self.search_mode,
+                "project tree",
+            ),
+            CommandId::ShowTerminal => (
+                "tool-terminal",
+                "Terminal",
+                IconName::SquareTerminal,
+                self.settings.bottom_visible && self.settings.bottom_panel == BottomPanel::Terminal,
+                "terminal",
+            ),
+            CommandId::ShowGit => (
+                "tool-git",
+                "Git",
+                IconName::GitBranch,
+                self.settings.bottom_visible && self.settings.bottom_panel == BottomPanel::Git,
+                "Git panel",
+            ),
+            _ => unreachable!("Only tool-window commands belong in the window bar"),
+        };
+        Button::new(id)
+            .ghost()
+            .small()
+            .flex_shrink_0()
+            .icon(Icon::new(icon).size_4().text_color(if active {
+                cx.theme().primary
+            } else {
+                cx.theme().muted_foreground
+            }))
+            .label(label)
+            .accessibility_label(label)
+            .selected(active)
+            .disabled(self.closing)
+            .tooltip(format!(
+                "{} {description} · {}",
+                if active { "Hide" } else { "Show" },
+                self.settings.shortcut(command)
+            ))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if command == CommandId::ToggleSidebar && this.search_mode {
+                    this.search_mode = false;
+                    this.settings.sidebar_visible = true;
+                    this.persist(cx);
+                    cx.notify();
+                    return;
+                }
+                let selected = match command {
+                    CommandId::ShowTerminal => Some(BottomPanel::Terminal),
+                    CommandId::ShowGit => Some(BottomPanel::Git),
+                    _ => None,
+                };
+                if selected.is_some_and(|panel| {
+                    this.settings.bottom_visible && this.settings.bottom_panel == panel
+                }) {
+                    this.dispatch(CommandId::ToggleBottomPanel, window, cx);
+                    this.focus.focus(window, cx);
+                } else {
+                    this.dispatch(command, window, cx);
+                }
+            }))
+    }
+
     fn bottom(&self, cx: &App) -> impl IntoElement + use<> {
         let content = match self.settings.bottom_panel {
             BottomPanel::Terminal => self.terminal.clone().map(IntoElement::into_any_element),
@@ -660,6 +735,7 @@ impl Workspace {
                             .ghost()
                             .small()
                             .label("Terminal")
+                            .icon(IconName::SquareTerminal)
                             .selected(self.settings.bottom_panel == BottomPanel::Terminal)
                             .on_click(|_, window, cx| {
                                 commands::dispatch(CommandId::ShowTerminal, window, cx)
@@ -670,6 +746,7 @@ impl Workspace {
                             .ghost()
                             .small()
                             .label("Git")
+                            .icon(IconName::GitBranch)
                             .selected(self.settings.bottom_panel == BottomPanel::Git)
                             .on_click(|_, window, cx| {
                                 commands::dispatch(CommandId::ShowGit, window, cx)
@@ -826,16 +903,33 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(layout))
             .child(
                 div()
-                    .h_7()
+                    .h_9()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .px_3()
+                    .gap_1()
+                    .px_2()
                     .text_xs()
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .child(Label::new(self.status.clone()))
+                    .child(self.tool_window_button(CommandId::ToggleSidebar, cx))
+                    .child(self.tool_window_button(CommandId::ShowTerminal, cx))
+                    .child(self.tool_window_button(CommandId::ShowGit, cx))
+                    .child(
+                        div()
+                            .w_px()
+                            .h_4()
+                            .mx_2()
+                            .flex_shrink_0()
+                            .bg(cx.theme().border),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(Label::new(self.status.clone())),
+                    )
                     .child(Label::new(concat!(
                         "storm.rs  ·  ",
                         env!("CARGO_PKG_VERSION")
