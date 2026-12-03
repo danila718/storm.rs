@@ -60,6 +60,12 @@ fn run_application(
         println!("Settings are valid: {}", paths.settings.display());
         return Ok(());
     }
+    let session_store = storm_project::SessionStore::new(paths.settings.with_file_name("sessions"));
+    let project_path = match project_path {
+        Some(path) => Some(path),
+        None => session_store.last_project()?.filter(|path| path.is_dir()),
+    };
+    let session_writer = storm_project::SessionWriter::new(session_store.clone())?;
     let project = project_path
         .map(|path| storm_project::open_project(&path))
         .transpose()?;
@@ -89,7 +95,17 @@ fn run_application(
             ..Default::default()
         };
         match open_window(options, cx, move |window, cx| {
-            cx.new(|cx| Workspace::new(settings, writer, project, window, cx))
+            cx.new(|cx| {
+                Workspace::new(
+                    settings,
+                    writer,
+                    project,
+                    session_store,
+                    session_writer,
+                    window,
+                    cx,
+                )
+            })
         }) {
             Ok((handle, view)) => {
                 let guard = view.downgrade();

@@ -6,6 +6,15 @@ use storm_core::{CommandId, Settings};
 actions!(
     storm,
     [
+        NewFile,
+        RenameFile,
+        CloseTab,
+        SplitEditor,
+        SearchProject,
+        OpenFileDialog,
+        SaveAll,
+        FindInFile,
+        ReplaceInFile,
         Complete,
         OpenFile,
         SaveFile,
@@ -25,6 +34,15 @@ actions!(
 
 pub fn action(command: CommandId) -> Box<dyn Action> {
     match command {
+        CommandId::NewFile => Box::new(NewFile),
+        CommandId::RenameFile => Box::new(RenameFile),
+        CommandId::CloseTab => Box::new(CloseTab),
+        CommandId::SplitEditor => Box::new(SplitEditor),
+        CommandId::SearchProject => Box::new(SearchProject),
+        CommandId::OpenFileDialog => Box::new(OpenFileDialog),
+        CommandId::SaveAll => Box::new(SaveAll),
+        CommandId::FindInFile => Box::new(FindInFile),
+        CommandId::ReplaceInFile => Box::new(ReplaceInFile),
         CommandId::Complete => Box::new(Complete),
         CommandId::OpenFile => Box::new(OpenFile),
         CommandId::SaveFile => Box::new(SaveFile),
@@ -55,7 +73,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
 
 pub fn bind(settings: &Settings, cx: &mut App) -> Result<()> {
     validate(settings)?;
-    let bindings = CommandId::ALL
+    let mut bindings = CommandId::ALL
         .into_iter()
         .map(|command| {
             KeyBinding::load(
@@ -69,6 +87,23 @@ pub fn bind(settings: &Settings, cx: &mut App) -> Result<()> {
             .with_context(|| format!("Invalid shortcut for {command:?}"))
         })
         .collect::<Result<Vec<_>>>()?;
+    // Kit binds Cmd+Shift+F to Replace in Input context. Project search owns it here.
+    for command in [
+        CommandId::SearchProject,
+        CommandId::FindInFile,
+        CommandId::ReplaceInFile,
+    ] {
+        bindings.push(KeyBinding::load(
+            settings.shortcut(command),
+            action(command),
+            Some(std::rc::Rc::new(KeyBindingContextPredicate::parse(
+                "Input",
+            )?)),
+            false,
+            None,
+            cx,
+        )?);
+    }
     cx.bind_keys(bindings);
     Ok(())
 }
@@ -96,6 +131,15 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
             });
         }};
     }
+    handle!(NewFile, NewFile);
+    handle!(RenameFile, RenameFile);
+    handle!(CloseTab, CloseTab);
+    handle!(SplitEditor, SplitEditor);
+    handle!(SearchProject, SearchProject);
+    handle!(OpenFileDialog, OpenFileDialog);
+    handle!(SaveAll, SaveAll);
+    handle!(FindInFile, FindInFile);
+    handle!(ReplaceInFile, ReplaceInFile);
     handle!(Complete, Complete);
     handle!(OpenFile, OpenFile);
     handle!(SaveFile, SaveFile);
@@ -127,6 +171,13 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
                 MenuItem::action("Open Project…", OpenProject),
                 MenuItem::action("Open File…", OpenFile),
                 MenuItem::action("Save", SaveFile),
+                MenuItem::action("New file…", NewFile),
+                MenuItem::action("Rename current file…", RenameFile),
+                MenuItem::action("Close current tab", CloseTab),
+                MenuItem::action("Move document to other group", SplitEditor),
+                MenuItem::action("Search in project", SearchProject),
+                MenuItem::action("Open file by path…", OpenFileDialog),
+                MenuItem::action("Save all documents", SaveAll),
             ],
         },
         Menu {

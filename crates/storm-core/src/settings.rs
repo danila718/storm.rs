@@ -21,6 +21,15 @@ pub enum BottomPanel {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommandId {
+    NewFile,
+    RenameFile,
+    CloseTab,
+    SplitEditor,
+    SearchProject,
+    OpenFileDialog,
+    SaveAll,
+    FindInFile,
+    ReplaceInFile,
     Complete,
     OpenFile,
     SaveFile,
@@ -38,7 +47,16 @@ pub enum CommandId {
 }
 
 impl CommandId {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 23] = [
+        Self::NewFile,
+        Self::RenameFile,
+        Self::CloseTab,
+        Self::SplitEditor,
+        Self::SearchProject,
+        Self::OpenFileDialog,
+        Self::SaveAll,
+        Self::FindInFile,
+        Self::ReplaceInFile,
         Self::Complete,
         Self::OpenFile,
         Self::SaveFile,
@@ -57,8 +75,17 @@ impl CommandId {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::NewFile => "New file…",
+            Self::RenameFile => "Rename current file…",
+            Self::CloseTab => "Close current tab",
+            Self::SplitEditor => "Move document to other group",
+            Self::SearchProject => "Search in project",
+            Self::OpenFileDialog => "Open file by path…",
+            Self::SaveAll => "Save all documents",
+            Self::FindInFile => "Find in current file",
+            Self::ReplaceInFile => "Replace in current file",
             Self::Complete => "Complete PHP code",
-            Self::OpenFile => "Open file…",
+            Self::OpenFile => "Quick open file…",
             Self::SaveFile => "Save file",
             Self::StartTools => "Trust project and start tools",
             Self::RefreshGit => "Refresh Git",
@@ -76,6 +103,15 @@ impl CommandId {
 
     pub fn default_shortcut(self) -> &'static str {
         match self {
+            Self::NewFile => "cmd-n",
+            Self::RenameFile => "f2",
+            Self::CloseTab => "cmd-w",
+            Self::SplitEditor => "cmd-alt-2",
+            Self::SearchProject => "cmd-shift-f",
+            Self::OpenFileDialog => "cmd-shift-o",
+            Self::SaveAll => "cmd-alt-s",
+            Self::FindInFile => "cmd-f",
+            Self::ReplaceInFile => "cmd-alt-f",
             Self::Complete => "ctrl-alt-space",
             Self::OpenFile => "cmd-p",
             Self::SaveFile => "cmd-s",

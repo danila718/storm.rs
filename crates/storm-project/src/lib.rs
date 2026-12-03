@@ -21,13 +21,28 @@ pub struct LoadedFile {
 }
 
 pub fn load_file(root: &Path, path: &Path) -> Result<LoadedFile> {
+    use std::io::Read;
     let path = path.canonicalize()?;
     ensure!(path.starts_with(root), "File is outside the open project");
     ensure!(
-        path.metadata()?.len() <= MAX_FILE_BYTES,
+        path.metadata()?.is_file(),
+        "Only regular files can be edited"
+    );
+    let file = std::fs::File::open(&path).context("Cannot open text file")?;
+    let metadata = file.metadata()?;
+    ensure!(metadata.is_file(), "Only regular files can be edited");
+    ensure!(
+        metadata.len() <= MAX_FILE_BYTES,
         "Editor supports text files up to 5 MiB"
     );
-    let text = std::fs::read_to_string(&path).context("Cannot read UTF-8 text file")?;
+    let mut text = String::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .context("Cannot read UTF-8 text file")?;
+    ensure!(
+        text.len() as u64 <= MAX_FILE_BYTES,
+        "File grew beyond 5 MiB while reading"
+    );
     ensure!(!text.contains('\0'), "Binary files cannot be edited");
     Ok(LoadedFile {
         path,

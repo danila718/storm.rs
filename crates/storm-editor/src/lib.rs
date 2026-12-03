@@ -15,6 +15,7 @@ use storm_core::{DocumentId, DocumentSnapshot, DocumentVersion};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub struct Changed;
+pub struct Focused;
 pub struct Document {
     pub buffer: Entity<EditorState>,
     pub id: DocumentId,
@@ -24,6 +25,7 @@ pub struct Document {
     _subscription: Subscription,
 }
 impl EventEmitter<Changed> for Document {}
+impl EventEmitter<Focused> for Document {}
 impl Document {
     pub fn new(path: PathBuf, text: Arc<str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let language = match path.extension().and_then(|s| s.to_str()) {
@@ -44,6 +46,8 @@ impl Document {
                 this.version.fetch_add(1, Ordering::SeqCst);
                 cx.emit(Changed);
                 cx.notify();
+            } else if matches!(event, InputEvent::Focus) {
+                cx.emit(Focused);
             }
         });
         Self {
@@ -65,6 +69,57 @@ impl Document {
     }
     pub fn baseline(&self) -> Arc<str> {
         self.saved.clone()
+    }
+    pub fn restore_baseline(&mut self, baseline: Arc<str>) {
+        self.saved = baseline;
+    }
+    pub fn reload(&mut self, text: Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.saved = text.clone();
+        self.buffer.update(cx, |state, cx| {
+            let selection = state.selected_range();
+            let reversed = state.is_selection_reversed();
+            let scroll = state.scroll_offset();
+            state.replace_all(text.to_string(), window, cx);
+            state.set_selected_range_with_direction(selection, reversed, cx);
+            state.set_scroll_offset(scroll, cx);
+        });
+        cx.emit(Changed);
+        cx.notify();
+    }
+    pub fn accept_disk(&mut self, text: Arc<str>, cx: &mut Context<Self>) {
+        self.saved = text;
+        cx.emit(Changed);
+        cx.notify();
+    }
+    pub fn rename(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.path = path;
+        self.version.fetch_add(1, Ordering::SeqCst);
+        // A new LSP identity closes the previous URI on the next completion request.
+        self.id = DocumentId(NEXT_ID.fetch_add(1, Ordering::Relaxed));
+        let language = match self.path.extension().and_then(|s| s.to_str()) {
+            Some("php") => "php",
+            Some("rs") => "rust",
+            _ => "plain",
+        };
+        self.buffer.update(cx, |state, cx| {
+            state.lsp_mut().completion_provider = None;
+            state.set_highlighter(language, cx);
+        });
+        cx.emit(Changed);
+        cx.notify();
+    }
+    pub fn cursor(&self, cx: &App) -> (u32, u32) {
+        let pos = self.buffer.read(cx).cursor_position();
+        (pos.line, pos.character)
+    }
+    pub fn jump(&self, position: (u32, u32), window: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.update(cx, |state, cx| {
+            state.set_cursor_position(
+                component::input::Position::new(position.0, position.1),
+                window,
+                cx,
+            )
+        });
     }
     pub fn dirty(&self, cx: &App) -> bool {
         self.buffer.read(cx).value().as_ref() != self.saved.as_ref()

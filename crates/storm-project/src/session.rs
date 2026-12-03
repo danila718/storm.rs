@@ -30,6 +30,8 @@ pub struct Session {
     pub active: [Option<PathBuf>; 2],
     pub active_group: usize,
     pub split: bool,
+    #[serde(default)]
+    pub split_sizes: Option<[f32; 2]>,
 }
 impl Session {
     pub fn validate(&self) -> Result<()> {
@@ -38,6 +40,19 @@ impl Session {
         ensure!(
             self.active_group < 2 && self.documents.len() <= 256,
             "Invalid session layout"
+        );
+        ensure!(
+            self.split
+                || (self.active_group == 0
+                    && self.active[1].is_none()
+                    && self.documents.iter().all(|doc| doc.group == 0)),
+            "Hidden editor group in session"
+        );
+        ensure!(
+            self.split_sizes.is_none_or(|sizes| sizes
+                .into_iter()
+                .all(|size| size.is_finite() && size > 0. && size <= 10000.)),
+            "Invalid editor group sizes"
         );
         let mut paths = BTreeSet::new();
         for doc in &self.documents {
@@ -199,6 +214,7 @@ mod tests {
             active: [Some("test.php".into()), None],
             active_group: 0,
             split: false,
+            split_sizes: None,
         };
         let writer = SessionWriter::new(store.clone())?;
         let a = writer.save(session.clone());
@@ -240,6 +256,7 @@ mod tests {
             active: [None, None],
             active_group: 0,
             split: false,
+            split_sizes: None,
         };
         assert!(session.validate().is_err());
         session.documents[0].path = "a.php".into();

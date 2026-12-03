@@ -1,3 +1,6 @@
+mod documents;
+mod project_ui;
+
 use crate::commands;
 use gpui_kit::{
     component::{
@@ -14,13 +17,35 @@ use storm_platform::SettingsWriter;
 
 pub struct Workspace {
     document: Option<Entity<storm_editor::Document>>,
-    document_subscription: Option<Subscription>,
+    tabs: Vec<documents::Tab>,
+    active: [Option<Entity<storm_editor::Document>>; 2],
+    active_group: usize,
+    split: bool,
+    split_sizes: Option<[f32; 2]>,
+    session_store: storm_project::SessionStore,
+    session_writer: storm_project::SessionWriter,
+    session_revision: u64,
+    recovery_task: Option<Task<()>>,
+    recovery_error: bool,
+    restoring: bool,
+    closing: bool,
+    scanning: bool,
+    index: std::sync::Arc<storm_project::FileIndex>,
+    watcher: Option<storm_project::ProjectWatcher>,
+    expanded: std::collections::BTreeSet<std::path::PathBuf>,
+    search_input: Entity<component::input::InputState>,
+    search_subscription: Option<Subscription>,
+    search_mode: bool,
+    search_results: storm_project::SearchResults,
+    search_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    search_task: Option<Task<()>>,
+    search_revision: u64,
+    path_input: Entity<component::input::InputState>,
     terminal: Option<Entity<crate::terminal_view::TerminalView>>,
     git: Option<Entity<crate::git_view::GitView>>,
     lsp: Option<storm_lsp::Client>,
     generation: u64,
     trusted: bool,
-    opening_file: bool,
     saving: bool,
     starting_tools: bool,
     starting_terminal: bool,
@@ -39,6 +64,8 @@ impl Workspace {
         settings: Settings,
         writer: SettingsWriter,
         project: Option<ProjectContext>,
+        session_store: storm_project::SessionStore,
+        session_writer: storm_project::SessionWriter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -46,13 +73,41 @@ impl Workspace {
         focus.focus(window, cx);
         let mut workspace = Self {
             document: None,
-            document_subscription: None,
+            tabs: Vec::new(),
+            active: [None, None],
+            active_group: 0,
+            split: false,
+            split_sizes: None,
+            session_store,
+            session_writer,
+            session_revision: 0,
+            recovery_task: None,
+            recovery_error: false,
+            restoring: false,
+            closing: false,
+            scanning: false,
+            index: Default::default(),
+            watcher: None,
+            expanded: Default::default(),
+            search_input: cx.new(|cx| {
+                component::input::InputState::new(window, cx)
+                    .placeholder("Find text (case sensitive)…")
+            }),
+            search_subscription: None,
+            search_mode: false,
+            search_results: Default::default(),
+            search_cancel: Default::default(),
+            search_task: None,
+            search_revision: 0,
+            path_input: cx.new(|cx| {
+                component::input::InputState::new(window, cx)
+                    .placeholder("Path relative to project root")
+            }),
             terminal: None,
             git: None,
             lsp: None,
             generation: 0,
             trusted: false,
-            opening_file: false,
             saving: false,
             starting_tools: false,
             starting_terminal: false,
@@ -65,6 +120,16 @@ impl Workspace {
             save_revision: 0,
             status: "Ready".into(),
         };
+        workspace.search_subscription = Some(cx.subscribe_in(
+            &workspace.search_input,
+            window,
+            |this, _, event: &component::input::InputEvent, window, cx| {
+                if matches!(event, component::input::InputEvent::Change) {
+                    this.run_search(window, cx);
+                }
+            },
+        ));
+        workspace.start_project(window, cx);
         workspace.persist(cx);
         workspace
     }
@@ -78,7 +143,52 @@ impl Workspace {
     }
 
     pub fn dispatch(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.restoring || self.closing {
+            return;
+        }
         match command {
+            CommandId::FindInFile | CommandId::ReplaceInFile => {
+                if let Some(document) = &self.document {
+                    document.update(cx, |doc, cx| doc.focus(window, cx));
+                    document.read(cx).buffer.clone().update(cx, |state, cx| {
+                        state.open_search(command == CommandId::ReplaceInFile, cx)
+                    });
+                }
+                return;
+            }
+            CommandId::NewFile => {
+                self.path_dialog(false, window, cx);
+                return;
+            }
+            CommandId::RenameFile => {
+                self.path_dialog(true, window, cx);
+                return;
+            }
+            CommandId::CloseTab => {
+                self.close_tab(window, cx);
+                return;
+            }
+            CommandId::SplitEditor => {
+                self.move_to_group(window, cx);
+                return;
+            }
+            CommandId::SearchProject => {
+                self.search_mode = true;
+                self.settings.sidebar_visible = true;
+                self.search_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+                self.run_search(window, cx);
+                cx.notify();
+                return;
+            }
+            CommandId::OpenFileDialog => {
+                self.open_file(window, cx);
+                return;
+            }
+            CommandId::SaveAll => {
+                self.save_all(window, cx);
+                return;
+            }
             CommandId::Complete => {
                 if let Some(document) = &self.document {
                     let buffer = document.read(cx).buffer.clone();
@@ -87,7 +197,7 @@ impl Workspace {
                 return;
             }
             CommandId::OpenFile => {
-                self.open_file(window, cx);
+                self.quick_open(window, cx);
                 return;
             }
             CommandId::SaveFile => {
@@ -109,7 +219,7 @@ impl Workspace {
                 return;
             }
             CommandId::OpenProject => {
-                self.open_project(cx);
+                self.open_project(window, cx);
                 return;
             }
             CommandId::CommandPalette => {
@@ -174,8 +284,8 @@ impl Workspace {
         .detach();
     }
 
-    fn open_project(&mut self, cx: &mut Context<Self>) {
-        if self.opening_project || !self.can_close(cx) {
+    fn open_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opening_project || self.saving {
             return;
         }
         self.opening_project = true;
@@ -188,7 +298,7 @@ impl Workspace {
             prompt: Some("Open project".into()),
         });
         let executor = cx.background_executor().clone();
-        cx.spawn(async move |owner, cx| {
+        cx.spawn_in(window, async move |owner, cx| {
             let result = async {
                 let paths = selection.await??;
                 let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
@@ -200,169 +310,118 @@ impl Workspace {
                     .map(Some)
             }
             .await;
-            let _ = owner.update(cx, |this, cx| {
-                this.opening_project = false;
-                match result {
-                    Ok(Some(project)) => {
-                        tracing::info!(root = %project.root.display(), "Project opened");
-                        if !this.can_close(cx) {
-                            return;
+            let _ = cx.update(|window, cx| {
+                owner.update(cx, |this, cx| {
+                    this.opening_project = false;
+                    match result {
+                        Ok(Some(project)) => {
+                            this.switch_project(project, window, cx);
                         }
-                        this.generation += 1;
-                        this.document = None;
-                        this.document_subscription = None;
-                        this.terminal = None;
-                        this.git = None;
-                        this.lsp = None;
-                        this.trusted = false;
-                        this.starting_tools = false;
-                        this.starting_terminal = false;
-                        this.project = Some(project);
-                        this.status = "Project opened".into();
+                        Ok(None) => this.status = "Ready".into(),
+                        Err(error) => {
+                            tracing::error!(%error, "Cannot open project");
+                            this.status = format!("Cannot open project: {error:#}").into();
+                        }
                     }
-                    Ok(None) => this.status = "Ready".into(),
-                    Err(error) => {
-                        tracing::error!(%error, "Cannot open project");
-                        this.status = format!("Cannot open project: {error:#}").into();
-                    }
-                }
-                cx.notify();
+                    cx.notify();
+                })
             });
         })
         .detach();
     }
 
     pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.saving
-            || self
-                .document
-                .as_ref()
-                .is_some_and(|doc| doc.read(cx).dirty(cx))
-        {
-            self.status = "Save the current file before closing or switching (Cmd+S).".into();
-            cx.notify();
-            false
-        } else {
-            true
+        if self.closing {
+            return false;
         }
+        if self.recovery_error && self.tabs.is_empty() {
+            return true;
+        }
+        if self.saving || self.restoring || self.recovery_error {
+            self.status =
+                "Finish the current operation or resolve the recovery error before closing.".into();
+            cx.notify();
+            return false;
+        }
+        let Some(session) = self.session(cx) else {
+            return true;
+        };
+        self.recovery_task = None;
+        self.closing = true;
+        for tab in &self.tabs {
+            tab.document
+                .read(cx)
+                .buffer
+                .clone()
+                .update(cx, |state, cx| state.set_readonly(true, cx));
+        }
+        let receipt = self.session_writer.save(session);
+        cx.spawn(async move |owner, cx| {
+            let result = receipt.recv().await;
+            let _ = owner.update(cx, |this, cx| match result {
+                Ok(Ok(())) => cx.quit(),
+                result => {
+                    this.closing = false;
+                    for tab in &this.tabs {
+                        tab.document
+                            .read(cx)
+                            .buffer
+                            .clone()
+                            .update(cx, |state, cx| state.set_readonly(false, cx));
+                    }
+                    this.status = format!("Cannot save recovery: {result:?}").into();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        false
     }
 
     fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.opening_file || !self.can_close(cx) {
-            return;
-        }
-        let Some(project) = &self.project else {
-            self.status = "Open a project folder first.".into();
-            cx.notify();
-            return;
-        };
-        let root = project.root.clone();
-        let generation = self.generation;
-        self.opening_file = true;
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some("Open file in project".into()),
         });
-        let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |owner, cx| {
-            let result = async {
-                let paths = selection.await??;
-                let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
-                    return Ok::<_, anyhow::Error>(None);
-                };
-                executor
-                    .spawn(async move { storm_project::load_file(&root, &path) })
-                    .await
-                    .map(Some)
+            if let Ok(Ok(Some(paths))) = selection.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = cx.update(|window, cx| {
+                    owner.update(cx, |this, cx| this.open_path(path, None, window, cx))
+                });
             }
-            .await;
-            let _ = cx.update(|window, cx| {
-                owner.update(cx, |this, cx| {
-                    this.opening_file = false;
-                    if generation != this.generation || !this.can_close(cx) {
-                        return;
-                    }
-                    match result {
-                        Ok(Some(file)) => {
-                            let doc = cx.new(|cx| {
-                                storm_editor::Document::new(file.path, file.text, window, cx)
-                            });
-                            this.document_subscription =
-                                Some(cx.subscribe(&doc, |_, _, _: &storm_editor::Changed, cx| {
-                                    cx.notify()
-                                }));
-                            doc.update(cx, |doc, cx| doc.focus(window, cx));
-                            this.document = Some(doc);
-                            this.attach_completion(cx);
-                            this.status =
-                                "File opened · Cmd+S save · Ctrl+Alt+Space complete".into();
-                        }
-                        Ok(None) => {}
-                        Err(error) => this.status = format!("Cannot open file: {error:#}").into(),
-                    }
-                    cx.notify();
-                })
-            });
         })
         .detach();
     }
 
     fn save_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
+        if let Some(document) = self.document.clone() {
+            self.save_documents(vec![document], window, cx);
         }
-        let Some(document) = self.document.clone() else {
-            return;
-        };
-        let snapshot = document.read(cx).snapshot(cx);
-        let previous = document.read(cx).baseline();
-        let saved = snapshot.clone();
-        self.saving = true;
-        self.status = "Saving…".into();
-        cx.notify();
-        let work = cx.background_spawn(async move {
-            storm_project::save_file(&snapshot.path, &previous, &snapshot.text)
-        });
-        cx.spawn_in(window, async move |owner, cx| {
-            let result = work.await;
-            let _ = cx.update(|window, cx| {
-                owner.update(cx, |this, cx| {
-                    this.saving = false;
-                    match result {
-                        Ok(()) => {
-                            document.update(cx, |doc, cx| doc.saved(&saved, cx));
-                            this.status = "Saved".into();
-                            if let Some(git) = &this.git {
-                                git.update(cx, |git, cx| git.refresh(window, cx));
-                            }
-                        }
-                        Err(error) => this.status = format!("Not saved: {error:#}").into(),
-                    }
-                    cx.notify();
-                })
-            });
-        })
-        .detach();
     }
 
     fn attach_completion(&self, cx: &mut Context<Self>) {
-        if let (Some(document), Some(client)) = (&self.document, &self.lsp) {
-            document.update(cx, |doc, cx| {
-                if doc.path.extension().is_some_and(|ext| ext == "php") {
-                    doc.completions(
-                        std::rc::Rc::new(crate::completion::PhpCompletion {
-                            buffer: doc.buffer.downgrade(),
-                            client: client.clone(),
-                            id: doc.id,
-                            path: doc.path.clone(),
-                            version: doc.version.clone(),
-                        }),
-                        cx,
-                    );
-                }
-            });
+        for tab in &self.tabs {
+            if let Some(client) = &self.lsp {
+                let document = &tab.document;
+                document.update(cx, |doc, cx| {
+                    if doc.path.extension().is_some_and(|ext| ext == "php") {
+                        doc.completions(
+                            std::rc::Rc::new(crate::completion::PhpCompletion {
+                                buffer: doc.buffer.downgrade(),
+                                client: client.clone(),
+                                id: doc.id,
+                                path: doc.path.clone(),
+                                version: doc.version.clone(),
+                            }),
+                            cx,
+                        );
+                    }
+                });
+            }
         }
     }
 
@@ -499,131 +558,6 @@ impl Workspace {
             .on_click(move |_, window, cx| commands::dispatch(command, window, cx))
     }
 
-    fn sidebar(&self, cx: &App) -> impl IntoElement + use<> {
-        let name = self
-            .project
-            .as_ref()
-            .map(|project| {
-                project
-                    .root
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .unwrap_or_else(|| "No project open".into());
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(cx.theme().sidebar)
-            .child(
-                div()
-                    .h_10()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Label::new("PROJECT")),
-            )
-            .child(div().px_4().py_2().child(Label::new(name)))
-            .child(div().px_3().py_2().child(Self::command_button(
-                "sidebar-open",
-                "Open folder…",
-                CommandId::OpenProject,
-            )))
-    }
-
-    fn editor(&self, cx: &App) -> impl IntoElement + use<> {
-        if let Some(document) = &self.document {
-            let doc = document.read(cx);
-            let label = format!(
-                "{}{}",
-                doc.path.file_name().unwrap_or_default().to_string_lossy(),
-                if doc.dirty(cx) { " ●" } else { "" }
-            );
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .bg(cx.theme().background)
-                .child(
-                    div()
-                        .h_10()
-                        .px_4()
-                        .flex()
-                        .items_center()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .child(Label::new(label))
-                        .child(div().flex_1())
-                        .child(Self::command_button(
-                            "complete-file",
-                            "Complete",
-                            CommandId::Complete,
-                        ))
-                        .child(Self::command_button(
-                            "save-file",
-                            "Save",
-                            CommandId::SaveFile,
-                        )),
-                )
-                .child(div().flex_1().min_h_0().child(document.clone()))
-                .into_any_element();
-        }
-        let description = self
-            .project
-            .as_ref()
-            .map(|p| p.root.display().to_string())
-            .unwrap_or_else(|| "Open a folder to start your workspace.".into());
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(cx.theme().background)
-            .child(
-                div()
-                    .h_10()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(Label::new("Welcome")),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_4()
-                    .p_8()
-                    .child(div().text_3xl().child(Label::new("storm.rs")))
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(Label::new(description)),
-                    )
-                    .child(
-                        Button::new("welcome-open")
-                            .primary()
-                            .label("Open project…")
-                            .on_click(|_, window, cx| {
-                                commands::dispatch(CommandId::OpenProject, window, cx)
-                            }),
-                    )
-                    .child(Self::command_button(
-                        "welcome-commands",
-                        "Search commands…",
-                        CommandId::CommandPalette,
-                    )),
-            )
-            .into_any_element()
-    }
-
     fn bottom(&self, cx: &App) -> impl IntoElement + use<> {
         let content = match self.settings.bottom_panel {
             BottomPanel::Terminal => self.terminal.clone().map(IntoElement::into_any_element),
@@ -696,8 +630,8 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sidebar = self.sidebar(cx);
-        let editor = self.editor(cx);
+        let sidebar = self.project_sidebar(cx);
+        let editor = self.editor_groups(cx);
         let bottom = self.bottom(cx);
         let layout = h_resizable("workspace-columns")
             .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
