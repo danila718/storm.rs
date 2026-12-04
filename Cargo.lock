@@ -6881,7 +6881,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "storm-app"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6905,14 +6905,14 @@ dependencies = [
 
 [[package]]
 name = "storm-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "storm-editor"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "gpui-kit",
  "serde_json",
@@ -6928,7 +6928,7 @@ dependencies = [
 
 [[package]]
 name = "storm-git"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "sha2 0.10.9",
@@ -6938,7 +6938,7 @@ dependencies = [
 
 [[package]]
 name = "storm-lsp"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -6953,7 +6953,7 @@ dependencies = [
 
 [[package]]
 name = "storm-platform"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6967,7 +6967,7 @@ dependencies = [
 
 [[package]]
 name = "storm-project"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6982,7 +6982,7 @@ dependencies = [
 
 [[package]]
 name = "storm-terminal"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -6995,7 +6995,7 @@ dependencies = [
 
 [[package]]
 name = "storm-updater"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "cc",
  "serde",

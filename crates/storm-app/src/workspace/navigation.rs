@@ -1,3 +1,5 @@
+mod popup;
+
 use super::*;
 use serde_json::{Value, json};
 use std::{
@@ -23,11 +25,13 @@ pub(super) struct Navigation {
     revision: u64,
     task: Option<Task<()>>,
     history: History,
+    popup: Option<popup::Popup>,
 }
 impl Navigation {
     pub fn invalidate(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.task = None;
+        self.popup = None;
     }
     pub fn can_back(&self) -> bool {
         !self.history.back.is_empty()
@@ -78,6 +82,8 @@ impl History {
 struct Row {
     location: Location,
     label: String,
+    snippet: String,
+    highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
 }
 
 impl ProjectWorkspace {
@@ -162,6 +168,7 @@ impl ProjectWorkspace {
         cx.notify();
         let requested = snapshot.clone();
         let open_buffers = snapshots.clone();
+        let highlight_theme = cx.theme().highlight_theme.clone();
         let work = cx.background_spawn(async move {
             let symbols = storm_editor::navigation_symbols(&requested.path, &requested.text);
             let symbol = symbols.iter().find(|s| s.range.contains(&offset));
@@ -216,7 +223,7 @@ impl ProjectWorkspace {
                 "{} · {name}",
                 if references { "Usages" } else { "Definitions" }
             );
-            let rows = location_rows(locations, &root, &open_buffers);
+            let rows = location_rows(locations, &root, &open_buffers, &highlight_theme);
             Ok((rows, title, Some((origin, references))))
         });
         self.navigation.task = Some(cx.spawn_in(window, async move |owner, cx| {
@@ -265,70 +272,6 @@ impl ProjectWorkspace {
             })
         })
     }
-    #[allow(clippy::too_many_arguments)]
-    fn navigation_popup(
-        &self,
-        title: String,
-        rows: Vec<Row>,
-        origin: Location,
-        snapshots: Vec<DocumentSnapshot>,
-        revision: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let rows = std::sync::Arc::new(rows);
-        let owner = cx.entity().downgrade();
-        let generation = self.generation;
-        let state = cx.new(|cx| CommandState::new(window, cx));
-        window.open_dialog(cx, move |dialog, _, _| {
-            let (rows, owner, state, origin, snapshots) = (
-                rows.clone(),
-                owner.clone(),
-                state.clone(),
-                origin.clone(),
-                snapshots.clone(),
-            );
-            dialog.title(title.clone()).content(move |content, _, _| {
-                let (selected, owner, origin, snapshots) = (
-                    rows.clone(),
-                    owner.clone(),
-                    origin.clone(),
-                    snapshots.clone(),
-                );
-                content.child(
-                    Command::new(&state)
-                        .large()
-                        .bordered(false)
-                        .placeholder("Filter by file or code…")
-                        .items(
-                            rows.iter()
-                                .map(|r| CommandItem::new().label(r.label.clone())),
-                        )
-                        .on_confirm(move |index, window, cx| {
-                            let Some(row) = selected.get(index.row).cloned() else {
-                                return;
-                            };
-                            window.close_dialog(cx);
-                            let _ = owner.update(cx, |this, cx| {
-                                if this.generation != generation
-                                    || this.navigation.revision != revision
-                                    || !this.navigation_snapshots_current(&snapshots, cx)
-                                {
-                                    return;
-                                }
-                                this.open_navigation(
-                                    row.location,
-                                    Movement::Jump(origin.clone()),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }),
-                )
-            })
-        });
-    }
-
     fn open_navigation(
         &mut self,
         target: Location,
@@ -465,6 +408,7 @@ fn location_rows(
     locations: Vec<Location>,
     root: &Path,
     snapshots: &[DocumentSnapshot],
+    theme: &component::highlighter::HighlightTheme,
 ) -> Vec<Row> {
     let mut sources = BTreeMap::new();
     let mut rows = BTreeMap::new();
@@ -486,20 +430,34 @@ fn location_rows(
                         .ok()
                         .map(|f| f.text)
                 })
+                .map(|source| {
+                    let mut highlighter = component::highlighter::SyntaxHighlighter::new(
+                        storm_editor::language_for_path(&location.path),
+                    );
+                    highlighter.update(None, &component::input::Rope::from(source.as_ref()), None);
+                    (source, highlighter)
+                })
         });
-        let Some(source) = source else {
+        let Some((source, highlighter)) = source else {
             continue;
         };
         if storm_lsp::byte_offset(source, location.position.0, location.position.1).is_err() {
             continue;
         }
-        let snippet: String = source
+        let line = source
             .lines()
             .nth(location.position.0 as usize)
-            .unwrap_or_default()
-            .trim()
-            .chars()
-            .take(160)
+            .unwrap_or_default();
+        let snippet: String = line.trim().chars().take(240).collect();
+        let line_start = storm_lsp::byte_offset(source, location.position.0, 0).unwrap();
+        let start = line_start + line.len() - line.trim_start().len();
+        let range = start..start + snippet.len();
+        // Parse the full file once: PHP snippets may be far from <?php, or inside
+        // multiline strings/comments. Only the displayed line's styles are kept.
+        let highlights = highlighter
+            .styles(&range, theme)
+            .into_iter()
+            .map(|(range, style)| ((range.start - start)..(range.end - start), style))
             .collect();
         let label = format!(
             "{}:{}:{}  {snippet}",
@@ -511,8 +469,12 @@ fn location_rows(
             location.position.0 + 1,
             location.position.1 + 1
         );
-        rows.entry(location.clone())
-            .or_insert(Row { location, label });
+        rows.entry(location.clone()).or_insert(Row {
+            location,
+            label,
+            snippet,
+            highlights,
+        });
         if rows.len() >= 1000 {
             break;
         }
@@ -579,7 +541,12 @@ mod tests {
             path,
             position: (0, 16),
         };
-        let rows = location_rows(vec![location.clone(), location], &root, &[snapshot]);
+        let rows = location_rows(
+            vec![location.clone(), location],
+            &root,
+            &[snapshot],
+            &gpui_kit::component::highlighter::HighlightTheme::default_dark(),
+        );
         assert_eq!(rows.len(), 1);
         assert!(rows[0].label.contains("😀"));
         assert!(rows[0].label.contains("send()"));

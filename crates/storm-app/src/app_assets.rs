@@ -21,7 +21,8 @@ assets::icon_assets!(
         ArrowLeft,
         ArrowRight,
         GitPullRequest,
-        Minus
+        Minus,
+        Contrast
     ]
 );
 

@@ -613,28 +613,6 @@ impl ProjectWorkspace {
                     .bg(cx.theme().tab_bar)
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(
-                        Button::new("terminal-tab")
-                            .ghost()
-                            .small()
-                            .label("Terminal")
-                            .icon(IconName::SquareTerminal)
-                            .selected(self.settings.bottom_panel == BottomPanel::Terminal)
-                            .on_click(|_, window, cx| {
-                                commands::dispatch(CommandId::ShowTerminal, window, cx)
-                            }),
-                    )
-                    .child(
-                        Button::new("git-tab")
-                            .ghost()
-                            .small()
-                            .label("Git")
-                            .icon(IconName::GitBranch)
-                            .selected(self.settings.bottom_panel == BottomPanel::Git)
-                            .on_click(|_, window, cx| {
-                                commands::dispatch(CommandId::ShowGit, window, cx)
-                            }),
-                    )
                     .child(Self::command_button(
                         "refresh-git",
                         "Refresh Git",
@@ -809,11 +787,15 @@ impl Render for ProjectWorkspace {
                         "Commands",
                         CommandId::CommandPalette,
                     ))
-                    .child(Self::command_button(
-                        "theme",
-                        "Switch theme",
-                        CommandId::ToggleTheme,
-                    )),
+                    .child(
+                        Self::command_button("theme", "", CommandId::ToggleTheme)
+                            .icon(IconName::Contrast)
+                            .accessibility_label("Switch theme")
+                            .tooltip(match self.settings.theme {
+                                ThemePreference::Dark => "Switch to light theme",
+                                ThemePreference::Light => "Switch to dark theme",
+                            }),
+                    ),
             )
             .child(div().flex_1().min_h_0().child(layout))
             .child(
@@ -852,6 +834,7 @@ impl Render for ProjectWorkspace {
                         env!("CARGO_PKG_VERSION")
                     ))),
             )
+            .child(self.render_navigation_popup(window, cx))
             .into_any_element()
     }
 }
