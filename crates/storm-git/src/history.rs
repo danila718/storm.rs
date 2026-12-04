@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
     pub id: String,
     pub parents: Vec<String>,
@@ -15,7 +15,7 @@ pub struct CommitFile {
     pub original: Option<PathBuf>,
     pub status: char,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitDetails {
     pub id: String,
     pub message: String,

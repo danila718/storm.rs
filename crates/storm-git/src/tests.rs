@@ -57,6 +57,74 @@ impl Repo {
 }
 
 #[test]
+fn default_branch_uses_remote_head_before_local_fallbacks() -> Result<()> {
+    let r = Repo::new()?;
+    assert!(r.repo.status()?.default_branch.is_none());
+    assert!(r.repo.log(Some("HEAD"), 200)?.is_empty());
+    r.seed();
+    r.git(&["config", "init.defaultBranch", "missing"]);
+    assert_eq!(
+        r.repo.status()?.default_branch.as_deref(),
+        Some("refs/heads/master")
+    );
+    r.git(&["branch", "main"]);
+    assert_eq!(
+        r.repo.status()?.default_branch.as_deref(),
+        Some("refs/heads/main")
+    );
+    r.git(&["branch", "trunk"]);
+    r.git(&["config", "init.defaultBranch", "trunk"]);
+    assert_eq!(
+        r.repo.status()?.default_branch.as_deref(),
+        Some("refs/heads/trunk")
+    );
+    // Recorded remote HEAD wins even for a nonstandard default branch. No network.
+    r.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://fixture.invalid/repo.git",
+    ]);
+    r.git(&["update-ref", "refs/remotes/origin/stable", "HEAD"]);
+    r.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/stable",
+    ]);
+    assert_eq!(
+        r.repo.status()?.default_branch.as_deref(),
+        Some("refs/remotes/origin/stable")
+    );
+    r.git(&["branch", "stable"]);
+    assert_eq!(
+        r.repo.status()?.default_branch.as_deref(),
+        Some("refs/heads/stable")
+    );
+    // Polling an unchanged repository yields identical snapshots.
+    assert_eq!(r.repo.status()?, r.repo.status()?);
+    Ok(())
+}
+
+#[test]
+fn head_history_follows_checkout_and_detached_head() -> Result<()> {
+    let r = Repo::new()?;
+    r.seed();
+    r.git(&["checkout", "-qb", "feature"]);
+    r.write("feature.txt", "feature\n");
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "feature only"]);
+    let feature = r.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    assert_eq!(r.repo.log(Some("HEAD"), 200)?[0].subject, "feature only");
+    r.git(&["checkout", "master"]);
+    assert_eq!(r.repo.log(Some("HEAD"), 200)?.len(), 1);
+    assert_eq!(r.repo.log(Some("refs/heads/feature"), 200)?.len(), 2);
+    r.git(&["checkout", "--detach", &feature]);
+    assert_eq!(r.repo.log(Some("HEAD"), 200)?[0].id, feature);
+    assert!(!r.repo.status()?.refs.iter().any(|b| b.current));
+    Ok(())
+}
+
+#[test]
 fn log_filters_commit_files_and_branch_menu_merge() -> Result<()> {
     let r = Repo::new()?;
     r.seed();

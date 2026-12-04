@@ -8,7 +8,7 @@ mod graph;
 
 impl GitView {
     pub(super) fn render_changes(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let disabled = self.pending || self.reading || self.repository.is_none();
+        let disabled = self.pending || self.repository.is_none();
         div()
             .size_full()
             .min_w_0()
@@ -115,7 +115,7 @@ impl GitView {
                     .or_else(|| r.strip_prefix("refs/remotes/"))
                     .unwrap_or(r)
             })
-            .unwrap_or("All branches");
+            .unwrap_or(&self.report.branch);
         div()
             .size_full()
             .min_w_0()
@@ -228,11 +228,13 @@ impl GitView {
                 .min_h_0(),
             )
             .when(self.history.is_empty(), |el| {
-                el.child(div().p_3().text_sm().child(if self.reading {
-                    "Loading commits…"
-                } else {
-                    "No commits"
-                }))
+                el.child(div().p_3().text_sm().child(
+                    if self.reading && self.repository.is_none() {
+                        "Loading commits…"
+                    } else {
+                        "No commits"
+                    },
+                ))
             })
             .child(
                 div()
@@ -251,9 +253,10 @@ impl GitView {
                                     .ghost()
                                     .small()
                                     .label("Load more")
-                                    .disabled(self.reading || self.pending)
+                                    .disabled(self.pending)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.log_limit = (this.log_limit + 200).min(2000);
+                                        this.revision += 1;
                                         this.refresh(window, cx);
                                     })),
                             )
@@ -387,7 +390,7 @@ impl GitView {
 }
 impl Render for GitView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let disabled = self.pending || self.reading || self.repository.is_none();
+        let disabled = self.pending || self.repository.is_none();
         let mut toolbar = div()
             .id("git-log-toolbar")
             .h_8()
@@ -468,7 +471,7 @@ impl Render for GitView {
                         .child(
                             resizable_panel()
                                 .size(px(240.))
-                                .size_range(px(150.)..px(500.))
+                                .size_range(px(150.)..Pixels::MAX)
                                 .child(branches),
                         )
                         .child(
@@ -479,7 +482,7 @@ impl Render for GitView {
                         .child(
                             resizable_panel()
                                 .size(px(300.))
-                                .size_range(px(190.)..px(600.))
+                                .size_range(px(190.)..Pixels::MAX)
                                 .child(files),
                         ),
                 ),

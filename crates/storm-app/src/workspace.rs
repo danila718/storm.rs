@@ -811,14 +811,20 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Keep only enough room for the editor; panel limits follow the window,
+        // including when restoring large saved sizes on a smaller display.
+        let editor_width = px(if self.split { 480. } else { 240. });
+        let sidebar_max = (window.viewport_size().width - editor_width).max(px(180.));
+        let bottom_max =
+            (window.viewport_size().height - window.rem_size() * 5. - px(120.)).max(px(120.));
         let sidebar = self.project_sidebar(cx);
         let editor = self.editor_groups(cx);
         let bottom = self.bottom(cx);
         let top = h_resizable("workspace-columns")
             .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
                 if let Some(width) = state.read(cx).sizes().first() {
-                    let width = f32::from(*width).round().clamp(180., 480.) as u16;
+                    let width = f32::from(*width).round().clamp(180., f32::from(u16::MAX)) as u16;
                     if width != this.settings.sidebar_width {
                         this.settings.sidebar_width = width;
                         this.persist(cx);
@@ -828,17 +834,21 @@ impl Render for Workspace {
             .child(
                 resizable_panel()
                     .visible(self.settings.sidebar_visible)
-                    .size(px(f32::from(self.settings.sidebar_width)))
-                    .size_range(px(180.)..px(480.))
+                    .size(px(f32::from(self.settings.sidebar_width)).min(sidebar_max))
+                    .size_range(px(180.)..sidebar_max)
                     .fixed()
                     .child(sidebar),
             )
-            .child(resizable_panel().child(editor));
+            .child(
+                resizable_panel()
+                    .size_range(editor_width..Pixels::MAX)
+                    .child(editor),
+            );
         let layout = v_resizable("workspace-rows")
             .with_state(&self.row_layout)
             .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
                 if let Some(height) = state.read(cx).sizes().get(1) {
-                    let height = f32::from(*height).round().clamp(120., 600.) as u16;
+                    let height = f32::from(*height).round().clamp(120., f32::from(u16::MAX)) as u16;
                     if height != this.settings.bottom_height {
                         this.settings.bottom_height = height;
                         this.persist(cx);
@@ -847,14 +857,14 @@ impl Render for Workspace {
             }))
             .child(
                 resizable_panel()
-                    .size_range(px(200.)..Pixels::MAX)
+                    .size_range(px(120.)..Pixels::MAX)
                     .child(top),
             )
             .child(
                 resizable_panel()
                     .visible(self.settings.bottom_visible)
-                    .size(px(f32::from(self.settings.bottom_height)))
-                    .size_range(px(120.)..px(600.))
+                    .size(px(f32::from(self.settings.bottom_height)).min(bottom_max))
+                    .size_range(px(120.)..bottom_max)
                     .fixed()
                     .child(bottom),
             );

@@ -5,7 +5,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
-from bundle_resources import install_resources, replace_contents
+from bundle_resources import bundle_version, install_resources, replace_contents
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--profile", choices=("debug", "release"), default="debug")
@@ -14,6 +14,7 @@ root = Path(__file__).resolve().parents[1]
 binary = root / "target" / args.profile / "storm"
 if not binary.is_file():
     raise SystemExit("Build the app first: cargo build --locked -p storm-app [--release]")
+version, build = bundle_version(binary)
 bundle = root / ".local/Storm.app"
 bundle.parent.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(dir=bundle.parent) as temp:
@@ -22,12 +23,11 @@ with tempfile.TemporaryDirectory(dir=bundle.parent) as temp:
     (contents / "MacOS").mkdir(parents=True)
     shutil.copy2(binary, contents / "MacOS/storm")
     install_resources(contents)
-    version = subprocess.check_output([str(binary), "--version"], text=True).strip().split()[-1]
     (contents / "Info.plist").write_bytes(plistlib.dumps({
         "CFBundleIdentifier": "dev.storm.ide", "CFBundleName": "Storm",
         "CFBundleDisplayName": "storm.rs", "CFBundleExecutable": "storm",
         "CFBundlePackageType": "APPL", "CFBundleShortVersionString": version,
-        "CFBundleVersion": "2", "CFBundleIconFile": "Storm.icns",
+        "CFBundleVersion": build, "CFBundleIconFile": "Storm.icns",
         "LSMinimumSystemVersion": "15.0", "NSHighResolutionCapable": True,
         "LSEnvironment": {"STORM_DATA_DIR": str(root / ".local/dev-data")},
     }))

@@ -263,8 +263,8 @@ impl Settings {
         }
         for (name, value, min, max) in [
             ("font_size", self.font_size, 10, 28),
-            ("sidebar_width", self.sidebar_width, 180, 480),
-            ("bottom_height", self.bottom_height, 120, 600),
+            ("sidebar_width", self.sidebar_width, 180, u16::MAX),
+            ("bottom_height", self.bottom_height, 120, u16::MAX),
         ] {
             if !(min..=max).contains(&value) {
                 return Err(format!("{name} must be between {min} and {max}"));

@@ -36,11 +36,12 @@ impl Change {
         self.conflicted() || self.worktree != ' '
     }
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
     pub root: PathBuf,
     pub changes: Vec<Change>,
     pub branch: String,
+    pub default_branch: Option<String>,
     pub head: Option<String>,
     pub upstream: Option<String>,
     pub ahead: usize,
@@ -217,6 +218,7 @@ impl Repository {
             states.push("conflicts");
         }
         let refs = self.read_branches()?;
+        let default_branch = self.default_branch(&refs);
         for branch in &refs {
             hash.update(format!("{branch:?}"));
         }
@@ -225,6 +227,7 @@ impl Repository {
             root: self.root.clone(),
             changes,
             branch,
+            default_branch,
             head,
             upstream,
             ahead,

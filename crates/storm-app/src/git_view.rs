@@ -134,8 +134,9 @@ impl GitView {
             let repository = repository.map_or_else(|| Repository::discover(&root), Ok)?;
             let report = repository.status()?;
             let filter =
-                filter.filter(|f| f == "HEAD" || report.refs.iter().any(|b| &b.reference == f));
-            let history = repository.log(filter.as_deref(), limit)?;
+                filter.filter(|f| report.refs.iter().any(|b| &b.reference == f && !b.current));
+            // None follows the current branch, including checkout and detached HEAD.
+            let history = repository.log(Some(filter.as_deref().unwrap_or("HEAD")), limit)?;
             let selected_commit = selected_commit
                 .filter(|id| history.iter().any(|c| &c.id == id))
                 .or_else(|| history.first().map(|c| c.id.clone()));
@@ -214,7 +215,7 @@ impl GitView {
                         this.refresh(window, cx);
                         return;
                     }
-                    match result {
+                    let changed = match result {
                         Ok((
                             repository,
                             report,
@@ -228,6 +229,15 @@ impl GitView {
                             files,
                             error,
                         )) => {
+                            let changed = this.repository.is_none()
+                                || this.report != report
+                                || this.history != history
+                                || this.filter != filter
+                                || this.selected_commit != selected_commit
+                                || this.details != details
+                                || this.displayed != selected
+                                || this.preview_text != preview_text
+                                || this.preview_error != error;
                             this.filter = filter;
                             this.selected_commit = selected_commit;
                             this.details = details;
@@ -237,20 +247,26 @@ impl GitView {
                             this.displayed = selected.clone();
                             this.selected = selected;
                             // Avoid resetting scroll position on unchanged periodic refreshes.
-                            if this.preview_text != preview_text || !error.is_empty() {
+                            if this.preview_text != preview_text || this.preview_error != error {
                                 this.diff.update(cx, |state, cx| state.set_files(files, cx));
                                 this.preview_text = preview_text;
                             }
                             this.patch = patch;
                             this.preview_error = error;
+                            changed
                         }
                         Err(e) => {
-                            this.preview_error = format!("{e:#}");
+                            let error = format!("{e:#}");
+                            let changed = this.repository.is_some() || this.preview_error != error;
+                            this.preview_error = error;
                             this.repository = None;
+                            changed
                         }
+                    };
+                    if changed {
+                        cx.emit(GitEvent::Updated);
+                        cx.notify();
                     }
-                    cx.emit(GitEvent::Updated);
-                    cx.notify();
                 })
             });
         })
@@ -371,7 +387,7 @@ impl GitView {
         }
     }
     pub fn render_preview(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let disabled = self.pending || self.reading || self.repository.is_none();
+        let disabled = self.pending || self.repository.is_none() || self.selected != self.displayed;
         let selected_change = match &self.selected {
             Some(Selection::File(path, area)) => self
                 .report

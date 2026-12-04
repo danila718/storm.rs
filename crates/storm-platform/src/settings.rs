@@ -122,6 +122,20 @@ mod tests {
     }
 
     #[test]
+    fn large_panels_round_trip_without_resetting_preferences() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = SettingsStore::new(root.path().join("settings.json"));
+        let settings = Settings {
+            sidebar_width: 1200,
+            bottom_height: 900,
+            ..Settings::default()
+        };
+        store.save(&settings)?;
+        assert_eq!(store.load()?, settings);
+        Ok(())
+    }
+
+    #[test]
     fn malformed_or_future_settings_are_not_overwritten() -> Result<()> {
         let root = tempfile::tempdir()?;
         let path = root.path().join("settings.json");

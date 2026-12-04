@@ -9,6 +9,21 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def bundle_version(binary: Path) -> tuple[str, str]:
+    """Use workspace release metadata and reject a stale --no-build binary."""
+    metadata = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1",
+    ], cwd=ROOT, text=True))
+    version = next(p["version"] for p in metadata["packages"] if p["name"] == "storm-app")
+    build = metadata["metadata"]["storm"]["build"]
+    if type(build) is not int or build < 1:
+        raise ValueError("workspace.metadata.storm.build must be a positive integer")
+    actual = subprocess.check_output([str(binary), "--version"], text=True).strip()
+    if actual != f"storm {version}":
+        raise ValueError(f"Stale binary: {actual}; rebuild storm-app {version} before packaging")
+    return version, str(build)
+
+
 def install_resources(contents: Path) -> None:
     resources = contents / "Resources"
     lsp = resources / "lsp"

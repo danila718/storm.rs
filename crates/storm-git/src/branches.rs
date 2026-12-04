@@ -17,6 +17,50 @@ impl Branch {
     }
 }
 impl Repository {
+    /// Resolve from locally recorded remote HEADs; never contact the network to
+    /// populate the branch list. Prefer origin, then the current branch's remote.
+    pub(super) fn default_branch(&self, branches: &[Branch]) -> Option<String> {
+        let mut remotes: Vec<_> = branches.iter().filter_map(|b| b.remote.clone()).collect();
+        remotes.sort();
+        remotes.dedup();
+        let current_remote = branches
+            .iter()
+            .find(|b| b.current)
+            .and_then(|b| b.remote.as_deref());
+        remotes.sort_by_key(|r| {
+            if r == "origin" {
+                0
+            } else if Some(r.as_str()) == current_remote {
+                1
+            } else {
+                2
+            }
+        });
+        for remote in remotes {
+            if let Some(target) = self.optional(&[
+                "symbolic-ref",
+                "--quiet",
+                &format!("refs/remotes/{remote}/HEAD"),
+            ]) && let Some(branch) = branches.iter().find(|b| b.reference == target)
+            {
+                return Some(
+                    branch
+                        .remote_ref
+                        .as_ref()
+                        .filter(|reference| branches.iter().any(|b| &b.reference == *reference))
+                        .unwrap_or(&branch.reference)
+                        .clone(),
+                );
+            }
+        }
+        // init.defaultBranch is only a fallback when an existing local branch
+        // matches it; it does not override the remote repository's HEAD.
+        self.optional(&["config", "--get", "init.defaultBranch"])
+            .into_iter()
+            .chain(["main".into(), "master".into()])
+            .map(|name| format!("refs/heads/{name}"))
+            .find(|reference| branches.iter().any(|b| &b.reference == reference))
+    }
     pub(super) fn read_branches(&self) -> Result<Vec<Branch>> {
         let bytes = self.bytes(&["for-each-ref", "--format=%(refname)%00%(refname:short)%00%(objectname)%00%(HEAD)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(worktreepath)%00%(symref)%00", "refs/heads/", "refs/remotes/"])?;
         let mut remotes = lines(self.bytes(&["remote"])?);

@@ -6,54 +6,85 @@ use component::{
 };
 use storm_git::Branch;
 
+fn branch_priority(branch: &Branch, default: Option<&str>) -> u8 {
+    if branch.current {
+        0
+    } else if Some(branch.reference.as_str()) == default {
+        1
+    } else if !branch.is_remote() {
+        2
+    } else {
+        3
+    }
+}
+
 impl GitView {
     pub(super) fn render_branches(&self, cx: &mut Context<Self>) -> AnyElement {
         let query = self.branch_search.read(cx).value().to_lowercase();
         let disabled = self.pending || self.repository.is_none();
-        let mut list =
-            div()
-                .flex()
-                .flex_col()
-                .child(
-                    Button::new("all-branches")
-                        .small()
-                        .ghost()
-                        .w_full()
-                        .justify_start()
-                        .label("All branches")
-                        .selected(self.filter.is_none())
-                        .disabled(disabled)
-                        .on_click(cx.listener(|this, _, w, cx| this.filter_branch(None, w, cx))),
-                )
-                .child(
-                    Button::new("head-branch")
-                        .small()
-                        .ghost()
-                        .w_full()
-                        .justify_start()
-                        .label("HEAD (current branch)")
-                        .selected(self.filter.as_deref() == Some("HEAD"))
-                        .disabled(disabled)
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            this.filter_branch(Some("HEAD".into()), w, cx)
-                        })),
-                );
-        for (remote, title) in [(false, "Local"), (true, "Remote")] {
+        let default = self.report.default_branch.as_deref();
+        let mut branches: Vec<_> = self
+            .report
+            .refs
+            .iter()
+            .filter(|b| b.name.to_lowercase().contains(&query))
+            .collect();
+        branches.sort_by(|a, b| {
+            branch_priority(a, default)
+                .cmp(&branch_priority(b, default))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        let mut list = div().flex().flex_col();
+        // A named current branch is shown once, with its normal context menu.
+        // Keep a HEAD row only for detached/unborn repositories.
+        if self.repository.is_some() && !self.report.refs.iter().any(|b| b.current) {
             list = list.child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(title),
+                Button::new("head-branch")
+                    .small()
+                    .ghost()
+                    .w_full()
+                    .justify_start()
+                    .label(format!("HEAD ({})", self.report.branch))
+                    .selected(self.filter.is_none())
+                    .disabled(disabled)
+                    .on_click(cx.listener(|this, _, w, cx| this.filter_branch(None, w, cx))),
             );
-            for branch in self
-                .report
-                .refs
+        }
+        for (section, title) in [(0, ""), (2, "Local"), (3, "Remote")] {
+            let group: Vec<_> = branches
                 .iter()
-                .filter(|b| b.is_remote() == remote && b.name.to_lowercase().contains(&query))
-            {
+                .copied()
+                .filter(|b| {
+                    let priority = branch_priority(b, default);
+                    if section == 0 {
+                        priority < 2
+                    } else {
+                        priority == section
+                    }
+                })
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            if !title.is_empty() {
+                list = list.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(title),
+                );
+            }
+            for branch in group {
                 let reference = branch.reference.clone();
+                let is_default = Some(reference.as_str()) == default;
+                let selected = if branch.current {
+                    self.filter.is_none()
+                } else {
+                    self.filter.as_deref() == Some(&reference)
+                };
+                let filter = (!branch.current).then_some(reference);
                 let owner = cx.entity().downgrade();
                 let branch = branch.clone();
                 let branch_for_menu = branch.clone();
@@ -72,23 +103,30 @@ impl GitView {
                             },
                         ))
                         .accessibility_label(format!(
-                            "{}{}",
+                            "{}{}{}",
                             branch.name,
-                            if branch.current { " (current)" } else { "" }
+                            if branch.current { " (current)" } else { "" },
+                            if is_default { " (default)" } else { "" }
                         ))
                         .tooltip(format!(
                             "{}\n{}\nRight-click for branch actions",
                             branch.name, branch.id
                         ))
-                        .selected(self.filter.as_deref() == Some(&reference))
+                        .selected(selected)
                         .disabled(disabled)
                         .child(div().min_w_0().flex_1().truncate().child(format!(
                             "{}{}",
-                            if branch.current { "● " } else { "" },
+                            if branch.current {
+                                "● "
+                            } else if is_default {
+                                "★ "
+                            } else {
+                                ""
+                            },
                             branch.name
                         )))
                         .on_click(cx.listener(move |this, _, w, cx| {
-                            this.filter_branch(Some(reference.clone()), w, cx)
+                            this.filter_branch(filter.clone(), w, cx)
                         }));
                 list = list.child(
                     div()
