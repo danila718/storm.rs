@@ -3,13 +3,58 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
-use storm_project::{Entry, FileIndex};
+use storm_project::Entry;
+
+#[cfg(test)]
+mod integration_tests;
+
+impl super::ProjectWorkspace {
+    pub(super) fn refresh_tree(&mut self, cx: &mut gpui_kit::Context<Self>) {
+        use gpui_kit::{AppContext, Context, ScrollStrategy};
+        let Some(project) = &self.project else { return };
+        let root = project.root.clone();
+        let expanded = self.expanded.clone();
+        let generation = self.generation;
+        self.tree_task = Some(cx.spawn(async move |owner, cx| {
+            let tree = cx
+                .background_spawn(async move { storm_project::FileTree::scan(&root, &expanded) })
+                .await;
+            let _ = owner.update(cx, |this, cx: &mut Context<Self>| {
+                if this.generation != generation || this.closing {
+                    return;
+                }
+                if *this.tree != tree {
+                    this.tree = std::sync::Arc::new(tree);
+                    cx.notify();
+                }
+                if let Some(path) = &this.tree_reveal
+                    && let Some(index) = visible_entries(&this.tree.entries, &this.expanded)
+                        .iter()
+                        .position(|entry| &entry.path == path)
+                {
+                    this.tree_reveal = None;
+                    this.tree_scroll.scroll_to_item(index, ScrollStrategy::Top);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub(super) fn toggle_directory(&mut self, path: PathBuf, cx: &mut gpui_kit::Context<Self>) {
+        if !self.expanded.remove(&path) {
+            self.expanded.insert(path);
+        }
+        self.tree_reveal = None;
+        self.refresh_tree(cx);
+        cx.notify();
+    }
+}
 
 /// Sort siblings, then walk in preorder so a directory's children stay beneath it.
 /// Hidden subtrees are filtered before allocating or sorting rows.
-pub(super) fn visible_entries(index: &FileIndex, expanded: &BTreeSet<PathBuf>) -> Vec<Entry> {
+pub(super) fn visible_entries(entries: &[Entry], expanded: &BTreeSet<PathBuf>) -> Vec<Entry> {
     let mut children: BTreeMap<&Path, Vec<&Entry>> = BTreeMap::new();
-    for entry in &index.entries {
+    for entry in entries {
         if entry
             .path
             .ancestors()
@@ -161,7 +206,7 @@ mod tests {
             ..FileIndex::default()
         };
         let expanded = BTreeSet::from([PathBuf::from("app"), PathBuf::from("app/Http")]);
-        let paths: Vec<_> = visible_entries(&index, &expanded)
+        let paths: Vec<_> = visible_entries(&index.entries, &expanded)
             .into_iter()
             .map(|e| e.path)
             .collect();
@@ -179,7 +224,7 @@ mod tests {
             ]
             .map(PathBuf::from)
         );
-        let collapsed: Vec<_> = visible_entries(&index, &BTreeSet::new())
+        let collapsed: Vec<_> = visible_entries(&index.entries, &BTreeSet::new())
             .into_iter()
             .map(|e| e.path)
             .collect();

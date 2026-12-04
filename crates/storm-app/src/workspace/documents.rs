@@ -92,6 +92,7 @@ impl ProjectWorkspace {
         };
         let root = project.root.clone();
         let store = self.session_store.clone();
+        self.refresh_tree(cx);
         let generation = self.generation;
         self.restoring = true;
         self.status = "Opening project and restoring documents…".into();
@@ -303,6 +304,7 @@ impl ProjectWorkspace {
                         return;
                     }
                     this.index = Arc::new(index);
+                    this.refresh_tree(cx);
                     for ((document, snapshot, baseline), disk) in snapshots.into_iter().zip(files) {
                         let Some(tab) = this.tabs.iter_mut().find(|t| t.document == document)
                         else {

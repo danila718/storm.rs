@@ -7,10 +7,12 @@ use storm_core::ProjectContext;
 
 mod index;
 mod session;
+mod tree;
 mod watch;
 mod workspace_session;
 pub use index::*;
 pub use session::*;
+pub use tree::*;
 pub use watch::*;
 pub use workspace_session::*;
 

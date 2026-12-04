@@ -148,6 +148,7 @@ impl ProjectWorkspace {
         self.search_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.search_task = None;
+        self.tree_task = None;
         self.watcher = None;
         self.stop_language_servers(cx);
         if let Some(terminal) = self.terminal.take() {

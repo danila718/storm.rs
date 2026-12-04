@@ -259,7 +259,7 @@ impl ProjectWorkspace {
         })
         .detach();
     }
-    pub(super) fn reveal_active_file(&mut self, cx: &App) {
+    pub(super) fn reveal_active_file(&mut self, cx: &mut Context<Self>) {
         let Some(project) = &self.project else {
             return;
         };
@@ -276,12 +276,8 @@ impl ProjectWorkspace {
                 .filter(|path| !path.as_os_str().is_empty())
                 .map(PathBuf::from),
         );
-        if let Some(index) = visible_entries(&self.index, &self.expanded)
-            .iter()
-            .position(|entry| entry.path == relative)
-        {
-            self.tree_scroll.scroll_to_item(index, ScrollStrategy::Top);
-        }
+        self.tree_reveal = Some(relative.to_path_buf());
+        self.refresh_tree(cx);
     }
 
     pub(super) fn project_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -366,7 +362,7 @@ impl ProjectWorkspace {
                 )
                 .into_any_element()
         } else {
-            let entries = visible_entries(&self.index, &self.expanded);
+            let entries = visible_entries(&self.tree.entries, &self.expanded);
             let active_path = self.document.as_ref().map(|doc| doc.read(cx).path.clone());
             let expanded = self.expanded.clone();
             div()
@@ -453,12 +449,16 @@ impl ProjectWorkspace {
                                         let selection = cx.theme().selection.opacity(0.45);
                                         let guide = cx.theme().sidebar_border;
                                         let hover = cx.theme().sidebar_accent;
-                                        div()
-                                            .id(SharedString::from(format!(
-                                                "tree-entry:{}",
-                                                entry.path.display()
-                                            )))
-                                            .role(Role::TreeItem)
+                                        let row = div().id(SharedString::from(format!(
+                                            "tree-entry:{}",
+                                            entry.path.display()
+                                        )));
+                                        #[cfg(test)]
+                                        let row = {
+                                            use gpui_kit::test::TestSupportExt;
+                                            row.test_support()
+                                        };
+                                        row.role(Role::TreeItem)
                                             .aria_label(label.clone())
                                             .aria_level(depth + 1)
                                             .aria_selected(selected)
@@ -530,11 +530,10 @@ impl ProjectWorkspace {
                                             .on_click(move |_, window, cx| {
                                                 let _ = owner.update(cx, |this, cx| {
                                                     if entry.directory {
-                                                        if !this.expanded.remove(&entry.path) {
-                                                            this.expanded
-                                                                .insert(entry.path.clone());
-                                                        }
-                                                        cx.notify();
+                                                        this.toggle_directory(
+                                                            entry.path.clone(),
+                                                            cx,
+                                                        );
                                                     } else {
                                                         this.open_path(
                                                             root.join(&entry.path),
@@ -559,13 +558,9 @@ impl ProjectWorkspace {
                         .text_color(cx.theme().muted_foreground)
                         .child(Label::new(format!(
                             "{} entries{} · {} warnings",
-                            self.index.entries.len(),
-                            if self.index.truncated {
-                                "+ (limit)"
-                            } else {
-                                ""
-                            },
-                            self.index.warnings
+                            self.tree.entries.len(),
+                            if self.tree.truncated { "+ (limit)" } else { "" },
+                            self.tree.warnings
                         ))),
                 )
                 .into_any_element()
