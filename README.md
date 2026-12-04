@@ -64,9 +64,9 @@ rustup component add rust-analyzer rust-src
 python3 scripts/package_macos.py
 ```
 
-Release-сборка находится в `.local/dist/Storm.app`; её можно переместить и открыть через Finder. Bundle не содержит checkout-путей или пользовательских настроек. Он имеет локальную ad-hoc подпись; Developer ID и notarization для распространения пока отсутствуют. Для упаковки готового debug-бинарника: `python3 scripts/package_macos.py --profile debug --no-build`.
+Release-сборка с красной молнией на тёмно-серой плитке находится в `.local/dist/Storm.app`; её можно переместить и открыть через Finder. Bundle не содержит checkout-путей или пользовательских настроек. Он имеет локальную ad-hoc подпись; Developer ID и notarization для распространения пока отсутствуют. Для упаковки готового debug-бинарника: `python3 scripts/package_macos.py --profile debug --no-build`.
 
-Git, PHP, Phpactor, Laravel LSP и Rust-инструменты устанавливаются отдельно по необходимости. Node.js для IDE не нужен. LSP/Git/PTY наследуют окружение; IDE дополняет PATH каталогами Cargo, Homebrew и системных утилит. Нестандартные пути задаются в settings.json. Проверка доступности без окна:
+Phpactor и Laravel LSP уже включены в `.app`: устанавливать их отдельно для этой сборки не нужно. PHP, Git и Rust-инструменты устанавливаются отдельно по необходимости. Node.js для IDE не нужен. LSP/Git/PTY наследуют окружение; IDE дополняет PATH каталогами Cargo, Homebrew и системных утилит. Нестандартные пути задаются в settings.json. Проверка доступности без окна:
 
 ```sh
 .local/dist/Storm.app/Contents/MacOS/storm --check-tools
@@ -200,6 +200,8 @@ Git: два символа перед путём обозначают index/work
 
 На macOS настройки находятся в `~/Library/Application Support/storm/settings.json`, логи — в `~/Library/Logs/storm/`. Файл настроек создаётся при первом открытии окна. Логи ротируются ежедневно; сохраняются последние семь файлов.
 
+Явные `phpactor_executable`/`laravel_lsp_executable` и переменные `STORM_PHPACTOR`/`STORM_LARAVEL_LSP` имеют приоритет над встроенными серверами. При обычном запуске `.app` они не требуются.
+
 Параметры настроек: `theme` (`dark` / `light`), `font_size` (10–28), `sidebar_visible`, `sidebar_width` (180–480), `bottom_visible`, `bottom_height` (120–600), `bottom_panel` (`terminal` / `git`). Отсутствующие параметры получают значения по умолчанию.
 
 Переопределения клавиш задаются в `keybindings`:
@@ -243,7 +245,7 @@ python3 scripts/dev_app.py
 open .local/Storm.app
 ```
 
-Этот вспомогательный bundle хранится в игнорируемой `.local/`, использует отдельные настройки `.local/dev-data/`, подключает локальный PHAR и Homebrew PHP 8.5 при их наличии и обновляется повторным запуском скрипта после сборки. Бинарник обновляется атомарно, работающая IDE не закрывается. Для использования новой версии перезапустите её самостоятельно. Переносимая alpha собирается отдельным `package_macos.py`; Developer ID/notarization остаются задачей распространения.
+Этот вспомогательный bundle хранится в игнорируемой `.local/`, использует отдельные настройки `.local/dev-data/`, включает те же PHP LSP и иконку, что и release-сборка и обновляется повторным запуском скрипта после сборки. Бинарник обновляется атомарно, работающая IDE не закрывается. Для использования новой версии перезапустите её самостоятельно. Переносимая alpha собирается отдельным `package_macos.py`; Developer ID/notarization остаются задачей распространения.
 
 ## Структура
 
@@ -291,7 +293,7 @@ cargo test --locked -p storm-terminal lazygit_uses -- --ignored
 
 Отдельная [проверка PHP-навигации](fixtures/navigation/README.md) проверяет одноимённые методы разных классов, Unicode и переходы после несохранённого переименования в двух файлах.
 
-CI устанавливает rust-analyzer/rust-src, проверяет настоящий Rust-профиль и упаковку `.app`; Phpactor, Laravel LSP и LazyGit в CI не требуются. Workflow запускается на push и pull request; результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
+CI устанавливает rust-analyzer/rust-src, проверяет настоящий Rust-профиль и упаковку `.app`; Для упаковки CI скачивает закреплённые Phpactor/Laravel PHAR; их интеграционные тесты и LazyGit smoke запускаются отдельно. Workflow запускается на push и pull request; результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
 
 ## План и решения
 

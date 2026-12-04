@@ -24,6 +24,7 @@ storm.rs — нативная IDE на Rust с универсальной язы
 - [ADR-0007: навигация по коду и история переходов](adr/0007-code-navigation.md).
 - [ADR-0008: Git log и контекстные действия с ветками](adr/0008-git-log-and-branches.md).
 
+- [ADR-0010: PHP LSP внутри приложения](adr/0010-bundled-php-language-servers.md).
 - [ADR-0009: Rust-профиль и окружение alpha](adr/0009-rust-profile-and-alpha-runtime.md).
 - [Этап 7: Rust и стабилизация alpha](plans/0008-alpha-stabilization.md).
 

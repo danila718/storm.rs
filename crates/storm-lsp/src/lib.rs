@@ -92,7 +92,12 @@ impl Client {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .context("Cannot start language server")?;
+            .with_context(|| {
+                format!(
+                    "Cannot start language server using {}",
+                    command.get_program().to_string_lossy()
+                )
+            })?;
         let mut input = child.stdin.take().context("Missing server stdin")?;
         let output = child.stdout.take().context("Missing server stdout")?;
         let mut stderr = child.stderr.take().context("Missing server stderr")?;

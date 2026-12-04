@@ -2,3 +2,5 @@
 .DS_Store
 /.local/
 /.idea/
+
+/scripts/__pycache__/

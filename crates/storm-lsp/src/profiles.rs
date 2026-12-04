@@ -23,24 +23,45 @@ pub struct Tools {
 }
 impl Tools {
     pub fn from_settings(settings: &Settings) -> Self {
-        fn path(setting: &Option<PathBuf>, env: &str, fallback: &str) -> PathBuf {
-            setting
-                .clone()
-                .or_else(|| std::env::var_os(env).map(Into::into))
-                .unwrap_or_else(|| fallback.into())
-        }
+        // Resolve relative to the running executable, never the checkout or cwd.
+        // This also works when Finder relocates/translocates the entire bundle.
+        let bundled = std::env::current_exe().ok().and_then(|exe| {
+            let macos = exe.parent()?;
+            let contents = macos.parent()?;
+            (macos.file_name()? == "MacOS" && contents.file_name()? == "Contents")
+                .then(|| contents.join("Resources/lsp"))
+        });
+        let path =
+            |setting: &Option<PathBuf>, env: &str, fallback: &str, resource: Option<&str>| {
+                setting
+                    .clone()
+                    .or_else(|| std::env::var_os(env).map(Into::into))
+                    .or_else(|| {
+                        resource
+                            .and_then(|name| bundled.as_ref().map(|dir| dir.join(name)))
+                            .filter(|file| file.is_file())
+                    })
+                    .unwrap_or_else(|| fallback.into())
+            };
         Self {
-            php: path(&settings.php_executable, "STORM_PHP", "php"),
-            phpactor: path(&settings.phpactor_executable, "STORM_PHPACTOR", "phpactor"),
+            php: path(&settings.php_executable, "STORM_PHP", "php", None),
+            phpactor: path(
+                &settings.phpactor_executable,
+                "STORM_PHPACTOR",
+                "phpactor",
+                Some("phpactor.phar"),
+            ),
             laravel: path(
                 &settings.laravel_lsp_executable,
                 "STORM_LARAVEL_LSP",
                 "laravel-lsp",
+                Some("laravel-lsp.phar"),
             ),
             rust_analyzer: path(
                 &settings.rust_analyzer_executable,
                 "STORM_RUST_ANALYZER",
                 "rust-analyzer",
+                None,
             ),
         }
     }
