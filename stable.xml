@@ -4,23 +4,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
   <channel>
     <title>Storm updates</title>
     <item>
-      <title>Storm 0.3.1</title>
-      <pubDate>Fri, 04 Dec 2026 13:17:04 +0000</pubDate>
-      <description sparkle:format="plain-text">macOS build: 6.
+      <title>Storm 0.3.2</title>
+      <pubDate>Fri, 04 Dec 2026 14:10:41 +0000</pubDate>
+      <description sparkle:format="plain-text">macOS build: 7.
 
-- Исправлен контраст текста и иконок основных кнопок в тёмной теме, включая Open project и кнопки обновления; заданы цвета обычного состояния, наведения и нажатия.
-- Исправлена ошибка `Invalid updater response: invalid type: integer 0, expected a boolean`: native-мост Sparkle передаёт JSON boolean для отмены загрузки и повторного перезапуска. Добавлены проверки реальной границы Objective-C → JSON → Rust.
-- Проверки GitHub Actions выполняются только для релизов. Workflow на push обычных коммитов и pull request удалён; проверка настоящего Rust LSP перенесена в Release macOS.
-- Версию 0.3.0 с этой ошибкой обновлятора нужно заменить вручную через DMG 0.3.1.
+- Системные кнопки окна и вкладки проектов объединены в одну строку; отдельная верхняя полоса убрана. Сохранены перетаскивание за свободную область, системный двойной клик и прокрутка вкладок.
+- Открытие проекта — через компактную кнопку **+** рядом с вкладками; дублирующие кнопки убраны. Обновления доступны в нативном меню **Storm → Check for updates…** и через Cmd+Alt+U.
+- Отключена автоматическая настройка Phpactor через параметры LSP-сессии: обнаружение PHPStan и других инструментов больше не создаёт `.phpactor.json` в проекте. Существующие пользовательские конфиги не удаляются и не переписываются.
 </description>
-      <sparkle:version>6</sparkle:version>
-      <sparkle:shortVersionString>0.3.1</sparkle:shortVersionString>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>0.3.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
       <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <enclosure url="https://github.com/danila718/storm.rs/releases/download/v0.3.1/Storm-0.3.1-arm64.zip" length="45866856" type="application/octet-stream" sparkle:edSignature="X552/diG3lQohCCiCsA1HhZLjc0tzFPBix5Ps0SYH/U8X+PuGYAUpbq+gR2aAzDhv3Wa4dUYeq2COkDZFdfbAw=="></enclosure>
+      <enclosure url="https://github.com/danila718/storm.rs/releases/download/v0.3.2/Storm-0.3.2-arm64.zip" length="45875726" type="application/octet-stream" sparkle:edSignature="LcW3MeZM4LCM+MdJtcwQPiBZGJNSYiW5im1ZtBfXgj0aNUnaw3U/bXVot8CG+ItNXNiQSwngnVAj8P7m/zWiBg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: wI70kL+KoK6YRayzYIotiZ+lq6JOLuKn7Dz4Y/XPr+MyorFdW1GoiM3mK6BTtHg7wBszeRdu09t66h20Db/1Ag==
-length: 2205
+edSignature: GlHlt3Qdl/Bxew54Sj6tgZuJVkL3oAvqqyR6yVULDuQvKDAcQxfcdgZ6K3dAexHqPNSkkbuKYX/cGr55ggGpBg==
+length: 2231
 -->
