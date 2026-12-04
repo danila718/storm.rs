@@ -68,7 +68,7 @@ fn shell(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity
                     origin: gpui::Point::default(),
                     size: size(px(1280.), px(900.)),
                 })),
-                ..Default::default()
+                ..gpui::component::TitleBar::window_options()
             },
             cx,
             |window, cx| cx.new(|cx| AppShell::new(startup, window, cx)),
@@ -693,8 +693,10 @@ fn updates_are_available_on_welcome_and_preferences_persist(cx: &mut TestAppCont
     window
         .update(cx, |_, w, cx| {
             crate::commands::register(&shell, cx);
+            w.activate_window();
             w.render_frame(cx);
-            w.click("show-updates", cx);
+            // Same action as the native Storm menu, also available with no project.
+            w.dispatch_action(Box::new(crate::commands::CheckUpdates), cx);
         })
         .unwrap();
     pump(cx, |cx| shell.read(cx).updates.visible);

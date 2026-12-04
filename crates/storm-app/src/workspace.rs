@@ -766,18 +766,6 @@ impl Render for ProjectWorkspace {
                             ))
                             .disabled(!self.navigation.can_forward()),
                     )
-                    .child(
-                        Self::command_button(
-                            "open-project",
-                            "Open project…",
-                            CommandId::OpenProject,
-                        )
-                        .icon(IconName::FolderOpen)
-                        .tooltip(format!(
-                            "Open project folder · {}",
-                            self.settings.shortcut(CommandId::OpenProject)
-                        )),
-                    )
                     .child(Self::command_button(
                         "open-file",
                         "Open file…",

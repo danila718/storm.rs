@@ -161,16 +161,8 @@ impl AppShell {
                             .child(if self.loading {
                                 "Restoring projects…"
                             } else {
-                                "Open a folder or choose a recent project on the left."
+                                "Open a folder with + above, or choose a recent project on the left."
                             }),
-                    )
-                    .child(
-                        Button::new("welcome-open-project")
-                            .primary()
-                            .label("Open project…")
-                            .icon(IconName::Plus)
-                            .disabled(self.opening || self.loading || self.close.is_some())
-                            .on_click(cx.listener(|this, _, w, cx| this.open_project(w, cx))),
                     ),
             )
             .into_any_element()
@@ -217,6 +209,8 @@ impl Render for AppShell {
                         cx.theme().tab_bar
                     })
                     .hover(|s| s.bg(cx.theme().accent))
+                    // A tab press belongs to navigation, not the title bar's drag gesture.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .child(Icon::new(IconName::Folder).size_4().text_color(if active {
                         cx.theme().primary
                     } else {
@@ -243,7 +237,10 @@ impl Render for AppShell {
                         let path = tab.root.display().to_string();
                         move |w, cx| component::tooltip::Tooltip::new(path.clone()).build(w, cx)
                     })
-                    .on_click(cx.listener(move |this, _, w, cx| this.activate(id, w, cx)))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        cx.stop_propagation();
+                        this.activate(id, w, cx);
+                    }))
             })
             .collect();
         let content = self
@@ -264,60 +261,57 @@ impl Render for AppShell {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
-                div()
+                component::TitleBar::new()
                     .h_10()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
                     .bg(cx.theme().tab_bar)
-                    .border_b_1()
                     .border_color(cx.theme().border)
+                    .on_close_window(cx.listener(|this, _, w, cx| this.request_quit(w, cx)))
                     .child(
+                        // A definite base width keeps TitleBar's internal flex container
+                        // from using the combined intrinsic width of all project tabs.
                         div()
-                            .id("project-tabs")
-                            .role(Role::TabList)
+                            .w_0()
                             .flex_1()
                             .min_w_0()
+                            .h_full()
                             .flex()
                             .items_center()
-                            .overflow_x_scroll()
-                            .track_scroll(&self.tab_scroll)
-                            .children(tabs),
-                    )
-                    .child(
-                        Button::new("add-project")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Plus)
-                            .label("Open project…")
-                            .tooltip("Open another project · Cmd+O")
-                            .disabled(
-                                self.opening || self.loading || self.close.is_some() || self.modal,
+                            .child(
+                                div()
+                                    .id("project-tabs")
+                                    .role(Role::TabList)
+                                    .flex_initial()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .overflow_x_scroll()
+                                    .track_scroll(&self.tab_scroll)
+                                    .children(tabs),
                             )
-                            .on_click(cx.listener(|this, _, w, cx| this.open_project(w, cx))),
-                    )
-                    .child(
-                        Button::new("show-updates")
-                            .ghost()
-                            .small()
-                            .label(match self.updates.snapshot.phase {
-                                crate::updater::Phase::Available => "Update available",
-                                crate::updater::Phase::Ready => "Restart to update",
-                                _ => "Updates…",
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
-                    )
-                    .when(self.projects.is_empty(), |el| {
-                        el.child(
-                            Button::new("welcome-theme")
-                                .ghost()
-                                .small()
-                                .label("Switch theme")
-                                .on_click(cx.listener(|this, _, w, cx| {
-                                    this.dispatch(CommandId::ToggleTheme, None, w, cx)
-                                })),
-                        )
-                    }),
+                            .child(
+                                Button::new("add-project")
+                                    .ghost()
+                                    .small()
+                                    .flex_shrink_0()
+                                    .icon(IconName::Plus)
+                                    .accessibility_label("Open project")
+                                    .tooltip(format!(
+                                        "Open project · {}",
+                                        self.settings.shortcut(CommandId::OpenProject)
+                                    ))
+                                    .disabled(
+                                        self.opening
+                                            || self.loading
+                                            || self.close.is_some()
+                                            || self.modal,
+                                    )
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| this.open_project(w, cx)),
+                                    ),
+                            )
+                            // Keep a drag target even when tabs fill the scrollable strip.
+                            .child(div().flex_1().min_w(px(32.)).h_full()),
+                    ),
             )
             .when(self.updates.visible, |el| el.child(self.updates_panel(cx)))
             .when(!self.status.is_empty(), |el| {

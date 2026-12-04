@@ -143,9 +143,10 @@ fn run_application(
             window_min_size: Some(size(px(820.), px(540.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("storm.rs".into()),
-                ..Default::default()
+                traffic_light_position: Some(point(px(9.), px(13.))),
+                ..component::TitleBar::title_bar_options()
             }),
-            ..Default::default()
+            ..component::TitleBar::window_options()
         };
         match open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
