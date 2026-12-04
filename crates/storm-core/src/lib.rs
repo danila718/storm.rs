@@ -2,7 +2,7 @@
 
 mod settings;
 
-pub use settings::{BottomPanel, CommandId, Settings, ThemePreference};
+pub use settings::{BottomPanel, CommandId, PanelSettings, Settings, ThemePreference};
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -17,6 +17,10 @@ pub struct DocumentSnapshot {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DocumentId(pub u64);
+
+/// A live project instance. Allocated by the window, never reused after close.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ProjectId(pub u64);
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct DocumentVersion(pub u64);

@@ -24,7 +24,7 @@ impl Workspace {
             return None;
         }
         Some(Session {
-            schema: 1,
+            schema: 2,
             root: root.clone(),
             documents: self
                 .tabs
@@ -48,6 +48,7 @@ impl Workspace {
             active_group: self.active_group,
             split: self.split,
             split_sizes: self.split_sizes,
+            panels: Some(self.settings.panels()),
         })
     }
     pub(super) fn schedule_checkpoint(&mut self, cx: &mut Context<Self>) {
@@ -265,6 +266,9 @@ impl Workspace {
                                 tab.missing = missing;
                             }
                             if let Some(session) = session {
+                                if let Some(panels) = &session.panels {
+                                    this.settings.apply_panels(panels);
+                                }
                                 this.split = session.split;
                                 this.split_sizes = session.split_sizes;
                                 this.active_group = session.active_group;

@@ -8,9 +8,11 @@ use storm_core::ProjectContext;
 mod index;
 mod session;
 mod watch;
+mod workspace_session;
 pub use index::*;
 pub use session::*;
 pub use watch::*;
+pub use workspace_session::*;
 
 pub const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 

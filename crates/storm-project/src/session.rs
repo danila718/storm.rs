@@ -6,7 +6,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
 };
 
@@ -32,10 +32,15 @@ pub struct Session {
     pub split: bool,
     #[serde(default)]
     pub split_sizes: Option<[f32; 2]>,
+    #[serde(default)]
+    pub panels: Option<storm_core::PanelSettings>,
 }
 impl Session {
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.schema == 1, "Unsupported session schema");
+        ensure!(matches!(self.schema, 1 | 2), "Unsupported session schema");
+        if let Some(panels) = &self.panels {
+            panels.validate().map_err(anyhow::Error::msg)?;
+        }
         ensure!(self.root.is_absolute(), "Session root must be absolute");
         ensure!(
             self.active_group < 2 && self.documents.len() <= 256,
@@ -137,11 +142,7 @@ impl SessionStore {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&self.directory, fs::Permissions::from_mode(0o700))?;
         }
-        self.atomic_write(&self.path(&session.root), &bytes)?;
-        self.atomic_write(
-            &self.directory.join("last-project.json"),
-            &serde_json::to_vec(&session.root)?,
-        )
+        self.atomic_write(&self.path(&session.root), &bytes)
     }
     fn atomic_write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(&self.directory)?;
@@ -156,7 +157,9 @@ struct Request {
     session: Session,
     receipt: async_channel::Sender<Result<(), String>>,
 }
-pub struct SessionWriter {
+#[derive(Clone)]
+pub struct SessionWriter(Arc<WriterInner>);
+struct WriterInner {
     sender: Option<mpsc::Sender<Request>>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -171,20 +174,20 @@ impl SessionWriter {
                     let _ = request.receipt.send_blocking(result);
                 }
             })?;
-        Ok(Self {
+        Ok(Self(Arc::new(WriterInner {
             sender: Some(sender),
             worker: Some(worker),
-        })
+        })))
     }
     pub fn save(&self, session: Session) -> async_channel::Receiver<Result<(), String>> {
         let (receipt, result) = async_channel::bounded(1);
-        if let Some(sender) = &self.sender {
+        if let Some(sender) = &self.0.sender {
             let _ = sender.send(Request { session, receipt });
         }
         result
     }
 }
-impl Drop for SessionWriter {
+impl Drop for WriterInner {
     fn drop(&mut self) {
         self.sender.take();
         if let Some(worker) = self.worker.take() {
@@ -215,6 +218,7 @@ mod tests {
             active_group: 0,
             split: false,
             split_sizes: None,
+            panels: None,
         };
         let writer = SessionWriter::new(store.clone())?;
         let a = writer.save(session.clone());
@@ -228,6 +232,20 @@ mod tests {
             Some("newest")
         );
         assert!(store.load(&root.join("another"))?.is_none());
+        // Handles share one ordered worker; saving another project does not
+        // change the first project's drafts or the window's active project.
+        let writer = SessionWriter::new(store.clone())?;
+        let handle = writer.clone();
+        session.schema = 2;
+        session.root = root.join("another");
+        session.panels = Some(storm_core::Settings::default().panels());
+        let receipt = handle.save(session.clone());
+        drop(writer);
+        assert!(receipt.recv_blocking()?.is_ok());
+        drop(handle);
+        assert_eq!(store.load(&session.root)?.unwrap().panels, session.panels);
+        assert_eq!(store.load(&root)?.unwrap().schema, 1);
+        assert!(store.last_project()?.is_none());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -257,6 +275,7 @@ mod tests {
             active_group: 0,
             split: false,
             split_sizes: None,
+            panels: None,
         };
         assert!(session.validate().is_err());
         session.documents[0].path = "a.php".into();

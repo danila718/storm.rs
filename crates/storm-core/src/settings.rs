@@ -247,6 +247,26 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn panels(&self) -> PanelSettings {
+        PanelSettings {
+            sidebar_visible: self.sidebar_visible,
+            sidebar_changes: self.sidebar_changes,
+            sidebar_width: self.sidebar_width,
+            bottom_visible: self.bottom_visible,
+            bottom_height: self.bottom_height,
+            bottom_panel: self.bottom_panel,
+        }
+    }
+
+    pub fn apply_panels(&mut self, panels: &PanelSettings) {
+        self.sidebar_visible = panels.sidebar_visible;
+        self.sidebar_changes = panels.sidebar_changes;
+        self.sidebar_width = panels.sidebar_width;
+        self.bottom_visible = panels.bottom_visible;
+        self.bottom_height = panels.bottom_height;
+        self.bottom_panel = panels.bottom_panel;
+    }
+
     pub fn shortcut(&self, command: CommandId) -> &str {
         self.keybindings
             .get(&command)
@@ -276,6 +296,26 @@ impl Settings {
             if shortcut.trim().is_empty() || !shortcuts.insert(shortcut) {
                 return Err(format!("Empty or duplicate shortcut for {command:?}"));
             }
+        }
+        Ok(())
+    }
+}
+
+/// Per-project layout; legacy Settings fields are defaults for new projects.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelSettings {
+    pub sidebar_visible: bool,
+    pub sidebar_changes: bool,
+    pub sidebar_width: u16,
+    pub bottom_visible: bool,
+    pub bottom_height: u16,
+    pub bottom_panel: BottomPanel,
+}
+impl PanelSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.sidebar_width < 180 || self.bottom_height < 120 {
+            return Err("Panel sizes are below the supported minimum".into());
         }
         Ok(())
     }
