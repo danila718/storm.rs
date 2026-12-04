@@ -17,6 +17,14 @@ fn settle(cx: &mut TestAppContext) {
 fn tree_opens_ignored_files_and_refreshes_expanded_directories(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
     fs::create_dir(root.join("vendor")).unwrap();
     fs::write(root.join(".gitignore"), ".env\nvendor/\n").unwrap();
     fs::write(root.join(".env"), "APP_NAME=Storm\n").unwrap();
@@ -63,7 +71,11 @@ fn tree_opens_ignored_files_and_refreshes_expanded_directories(cx: &mut TestAppC
         assert!(
             !workspace.read(cx).tree.entries.is_empty(),
             "Tree scan did not complete"
-        )
+        );
+        assert_eq!(
+            *workspace.read(cx).tree_ignored,
+            [".env", "vendor"].map(Into::into).into()
+        );
     });
     window
         .update(cx, |_, w, cx| {
@@ -74,6 +86,14 @@ fn tree_opens_ignored_files_and_refreshes_expanded_directories(cx: &mut TestAppC
         })
         .unwrap();
     settle(cx);
+    cx.read(|cx| {
+        assert!(
+            workspace
+                .read(cx)
+                .tree_ignored
+                .contains(Path::new("vendor/library.php"))
+        );
+    });
     window
         .update(cx, |_, w, cx| {
             w.render_frame(cx);
@@ -89,6 +109,7 @@ fn tree_opens_ignored_files_and_refreshes_expanded_directories(cx: &mut TestAppC
         )
     });
     fs::write(root.join("vendor/new.php"), "<?php // external\n").unwrap();
+    fs::write(root.join(".gitignore"), "vendor/\n").unwrap();
     window
         .update(cx, |_, w, cx| {
             workspace.update(cx, |workspace, cx| workspace.scan_disk(w, cx))
@@ -109,6 +130,8 @@ fn tree_opens_ignored_files_and_refreshes_expanded_directories(cx: &mut TestAppC
     settle(cx);
     cx.read(|cx| {
         let workspace = workspace.read(cx);
+        assert!(!workspace.tree_ignored.contains(Path::new(".env")));
+        assert!(workspace.tree_ignored.contains(Path::new("vendor/new.php")));
         assert!(
             workspace
                 .tree

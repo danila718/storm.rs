@@ -363,6 +363,7 @@ impl ProjectWorkspace {
                 .into_any_element()
         } else {
             let entries = visible_entries(&self.tree.entries, &self.expanded);
+            let ignored = self.tree_ignored.clone();
             let active_path = self.document.as_ref().map(|doc| doc.read(cx).path.clone());
             let expanded = self.expanded.clone();
             div()
@@ -479,7 +480,16 @@ impl ProjectWorkspace {
                                                 transparent_black()
                                             })
                                             .text_size(px(13.))
-                                            .text_color(cx.theme().sidebar_foreground)
+                                            .text_color(if ignored.contains(&entry.path) {
+                                                rgb(if cx.theme().is_dark() {
+                                                    0xe9a15b
+                                                } else {
+                                                    0x9a560b
+                                                })
+                                                .into()
+                                            } else {
+                                                cx.theme().sidebar_foreground
+                                            })
                                             .when(selected, |row| row.bg(selection).font_medium())
                                             .overflow_hidden()
                                             .cursor_pointer()

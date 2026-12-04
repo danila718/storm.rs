@@ -16,15 +16,25 @@ impl super::ProjectWorkspace {
         let expanded = self.expanded.clone();
         let generation = self.generation;
         self.tree_task = Some(cx.spawn(async move |owner, cx| {
-            let tree = cx
-                .background_spawn(async move { storm_project::FileTree::scan(&root, &expanded) })
+            let (tree, ignored) = cx
+                .background_spawn(async move {
+                    let tree = storm_project::FileTree::scan(&root, &expanded);
+                    // A plain folder or unavailable Git still has a usable file tree.
+                    let ignored = storm_git::ignored_paths(
+                        &root,
+                        tree.entries.iter().map(|entry| entry.path.as_path()),
+                    )
+                    .unwrap_or_default();
+                    (tree, ignored)
+                })
                 .await;
             let _ = owner.update(cx, |this, cx: &mut Context<Self>| {
                 if this.generation != generation || this.closing {
                     return;
                 }
-                if *this.tree != tree {
+                if *this.tree != tree || *this.tree_ignored != ignored {
                     this.tree = std::sync::Arc::new(tree);
+                    this.tree_ignored = std::sync::Arc::new(ignored);
                     cx.notify();
                 }
                 if let Some(path) = &this.tree_reveal

@@ -57,6 +57,85 @@ impl Repo {
 }
 
 #[test]
+fn ignored_paths_follow_git_rules_without_marking_tracked_files() -> Result<()> {
+    let r = Repo::new()?;
+    fs::create_dir(r.path().join("vendor"))?;
+    fs::create_dir(r.path().join("src"))?;
+    r.write(".gitignore", ".env\nvendor/\n*.log\n!keep.log\n");
+    r.write("src/.gitignore", "*.cache\n!keep.cache\n");
+    r.write(".git/info/exclude", "private.txt\n");
+    let global = tempfile::NamedTempFile::new()?;
+    fs::write(global.path(), "*.global\n")?;
+    r.git(&[
+        "config",
+        "core.excludesFile",
+        global.path().to_str().unwrap(),
+    ]);
+    let paths = [
+        ".env",
+        "vendor",
+        "vendor/library.php",
+        "src",
+        "src/temp.cache",
+        "src/keep.cache",
+        "private.txt",
+        "settings.global",
+        "a b\nc.log",
+        ":(glob)secret.log",
+        "keep.log",
+        "tracked.log",
+        "normal.php",
+    ];
+    r.write(".env", "");
+    r.write("tracked.log", "");
+    r.git(&["add", "-f", "tracked.log"]);
+    assert_eq!(
+        ignored_paths(r.path(), paths.iter().map(Path::new))?,
+        [
+            ".env",
+            "vendor",
+            "vendor/library.php",
+            "src/temp.cache",
+            "private.txt",
+            "settings.global",
+            "a b\nc.log",
+            ":(glob)secret.log"
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+    );
+    // Paths stay relative to the project when it is a subdirectory of the repo.
+    assert_eq!(
+        ignored_paths(
+            &r.path().join("src"),
+            [Path::new("temp.cache"), Path::new("keep.cache")]
+        )?,
+        [PathBuf::from("temp.cache")].into()
+    );
+    assert!(ignored_paths(r.path(), [Path::new("normal.php")])?.is_empty());
+    assert!(ignored_paths(r.path(), std::iter::empty())?.is_empty());
+    // Re-evaluate the index and excludes, even if directory entries did not change.
+    r.git(&["add", "-f", ".env"]);
+    assert!(ignored_paths(r.path(), [Path::new(".env")])?.is_empty());
+    r.write(".gitignore", "");
+    assert!(ignored_paths(r.path(), [Path::new("vendor")])?.is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn ignored_paths_preserve_non_utf8_names() -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let r = Repo::new()?;
+    r.write(".gitignore", "*.log\n");
+    let path = PathBuf::from(OsStr::from_bytes(b"non-utf8-\xff.log"));
+    // check-ignore also accepts absent paths (macOS cannot create non-UTF-8 names).
+    assert_eq!(ignored_paths(r.path(), [path.as_path()])?, [path].into());
+    Ok(())
+}
+
+#[test]
 fn default_branch_uses_remote_head_before_local_fallbacks() -> Result<()> {
     let r = Repo::new()?;
     assert!(r.repo.status()?.default_branch.is_none());

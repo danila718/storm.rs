@@ -1,10 +1,12 @@
 //! System Git service. All methods perform blocking IO and belong on a background worker.
 mod branches;
 mod history;
+mod ignored;
 mod patch;
 use anyhow::{Context, Result, bail, ensure};
 pub use branches::Branch;
 pub use history::{Commit, CommitDetails, CommitFile};
+pub use ignored::ignored_paths;
 pub use patch::{Area, Hunk, Patch};
 use sha2::{Digest, Sha256};
 use std::{
