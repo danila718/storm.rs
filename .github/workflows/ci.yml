@@ -28,3 +28,5 @@ jobs:
         run: cargo build --locked -p storm-app
       - name: Package local alpha
         run: python3 scripts/package_macos.py --profile debug --no-build
+      - name: Package and verify DMG
+        run: python3 scripts/package_dmg.py --app .local/dist/Storm.app

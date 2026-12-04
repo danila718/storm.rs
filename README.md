@@ -58,6 +58,22 @@ rustup component add rust-analyzer rust-src
 
 Путь к серверу: `rust_analyzer_executable` в settings.json, затем `STORM_RUST_ANALYZER`, затем `rust-analyzer` в PATH. [Rust fixture и интеграционный тест](fixtures/rust/README.md).
 
+## Установка из DMG
+
+Откройте `Storm-0.1.0-arm64.dmg` и перетащите **Storm.app** на **Applications (Программы)** в образе. Запускайте IDE из Программ; после копирования DMG можно извлечь. При обновлении сначала завершите Storm и замените приложение. Настройки и проекты хранятся отдельно и сохраняются.
+
+Текущая сборка предназначена для Apple Silicon и macOS 15+. Внутри — иконка приложения, Phpactor и Laravel LSP; PHP устанавливается отдельно. Это локальная alpha с ad-hoc подписью, без Developer ID и notarization: при скачивании через интернет macOS может заблокировать первый запуск.
+
+Собрать release-приложение и установочный образ одной командой на macOS:
+
+```sh
+python3 scripts/package_dmg.py
+```
+
+Результат: `.local/dist/Storm-VERSION-ARCH.dmg` и файл `.dmg.sha256` рядом. Версия и архитектура берутся из приложения. Образ содержит `Storm.app`, ссылку на `/Applications` и инструкцию по установке; скрипт проверяет подпись приложения, контрольные суммы LSP и целостность DMG.
+
+Для повторной упаковки существующего release-бинарника используйте `--no-build`; для готового приложения — `python3 scripts/package_dmg.py --app .local/dist/Storm.app`. Параметр `--output /path/to/Storm.dmg` задаёт имя и расположение образа. Сборка требует Rust и Xcode Command Line Tools; дополнительные Node.js- или Python-пакеты не нужны.
+
 ## Локальная alpha .app
 
 ```sh
