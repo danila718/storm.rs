@@ -4,22 +4,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
   <channel>
     <title>Storm updates</title>
     <item>
-      <title>Storm 0.3.2</title>
-      <pubDate>Fri, 04 Dec 2026 14:10:41 +0000</pubDate>
-      <description sparkle:format="plain-text">macOS build: 7.
+      <title>Storm 0.3.3</title>
+      <pubDate>Fri, 04 Dec 2026 15:05:04 +0000</pubDate>
+      <description sparkle:format="plain-text">macOS build: 8.
 
-- Системные кнопки окна и вкладки проектов объединены в одну строку; отдельная верхняя полоса убрана. Сохранены перетаскивание за свободную область, системный двойной клик и прокрутка вкладок.
-- Открытие проекта — через компактную кнопку **+** рядом с вкладками; дублирующие кнопки убраны. Обновления доступны в нативном меню **Storm → Check for updates…** и через Cmd+Alt+U.
-- Отключена автоматическая настройка Phpactor через параметры LSP-сессии: обнаружение PHPStan и других инструментов больше не создаёт `.phpactor.json` в проекте. Существующие пользовательские конфиги не удаляются и не переписываются.
+- В Changes отображаются только имена файлов; полный путь и прежнее имя при переименовании доступны в подсказке.
+- Вместо списков Staged / Unstaged — единый список с чекбоксами, связанными с Git-индексом. Частичный stage обозначен промежуточным состоянием; обе версии доступны в diff. Открытый diff сохраняется при stage/unstage файла.
+- Untracked вынесены в отдельную группу, свёрнутую по умолчанию. Конфликты остаются видимыми и разрешаются явно.
+- Кнопка Hide panel заменена иконкой минуса с подсказкой.
 </description>
-      <sparkle:version>7</sparkle:version>
-      <sparkle:shortVersionString>0.3.2</sparkle:shortVersionString>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>0.3.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
       <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <enclosure url="https://github.com/danila718/storm.rs/releases/download/v0.3.2/Storm-0.3.2-arm64.zip" length="45875726" type="application/octet-stream" sparkle:edSignature="LcW3MeZM4LCM+MdJtcwQPiBZGJNSYiW5im1ZtBfXgj0aNUnaw3U/bXVot8CG+ItNXNiQSwngnVAj8P7m/zWiBg=="></enclosure>
+      <enclosure url="https://github.com/danila718/storm.rs/releases/download/v0.3.3/Storm-0.3.3-arm64.zip" length="45919581" type="application/octet-stream" sparkle:edSignature="kTdGoNYAGVT/LXiTuCEY+1anCsCk2LLllevQCFb3KG2eJYyQnOUEeMHsc83erQFU2JL392isEerJ7mG1xPsICA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: GlHlt3Qdl/Bxew54Sj6tgZuJVkL3oAvqqyR6yVULDuQvKDAcQxfcdgZ6K3dAexHqPNSkkbuKYX/cGr55ggGpBg==
-length: 2231
+edSignature: yx0ePtlH8KPwtPA7iDH1/rhhSxDqwS8999VqcG2JB/II1zBNJ1RVAGe8SZS+fc+H3FnWOoYhRp6H8mLdBlbZBg==
+length: 2033
 -->
