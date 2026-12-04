@@ -723,6 +723,34 @@ fn updates_are_available_on_welcome_and_preferences_persist(cx: &mut TestAppCont
         .unwrap();
     pump(cx, |cx| !shell.read(cx).updates.visible);
 }
+
+#[gpui::test]
+fn native_app_termination_explicitly_stops_hidden_project_tools(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    let (window, shell) = shell(cx, &f);
+    open(cx, window, &shell, &f.a);
+    let a = cx.read(|cx| shell.read(cx).projects[0].workspace.clone());
+    window
+        .update(cx, |_, w, cx| {
+            a.update(cx, |p, cx| p.dispatch(CommandId::StartTools, w, cx));
+        })
+        .unwrap();
+    pump(cx, |cx| {
+        a.read(cx)
+            .test_terminal()
+            .is_some_and(|t| t.read(cx).test_view().is_some())
+    });
+    let panel = cx.read(|cx| a.read(cx).test_terminal().unwrap());
+    let view = cx.read(|cx| panel.read(cx).test_view().unwrap().downgrade());
+    open(cx, window, &shell, &f.b);
+    // This is the GPUI callback used by applicationWillTerminate, not request_quit.
+    cx.update(|cx| cx.shutdown());
+    cx.read(|cx| {
+        assert!(a.read(cx).test_terminal().is_none());
+        assert!(panel.read(cx).running_names(cx).is_empty());
+    });
+    assert!(view.upgrade().is_none());
+}
 impl crate::updater::Backend for TestUpdater {
     fn snapshot(&self) -> crate::updater::Snapshot {
         self.state.borrow().clone()

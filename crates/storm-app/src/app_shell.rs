@@ -93,10 +93,25 @@ impl AppShell {
             status: String::new(),
             recent_available: HashMap::new(),
         };
+        // Sparkle terminates NSApplication after our checkpoint instead of calling
+        // request_quit. Stop child processes at actual termination, retaining the
+        // complete IDE until then so an installation error can still unfreeze it.
+        cx.on_app_quit(|this, cx| {
+            this.shutdown_projects(cx);
+            async {}
+        })
+        .detach();
         this.start_update_polling(cx);
         this.focus.focus(window, cx);
         this.restore(manifest_store, session_store, requested, window, cx);
         this
+    }
+    fn shutdown_projects(&mut self, cx: &mut Context<Self>) {
+        for project in &self.projects {
+            project
+                .workspace
+                .update(cx, |workspace, cx| workspace.shutdown(cx));
+        }
     }
     fn restore(
         &mut self,
