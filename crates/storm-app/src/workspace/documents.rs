@@ -159,6 +159,7 @@ impl Workspace {
                     this.terminal = None;
                     this.git = None;
                     this.git_preview = None;
+                    this.git_changes = None;
                     this.git_preview_open = false;
                     this.git_preview_active = false;
                     this.git_subscription = None;

@@ -44,6 +44,7 @@ actions!(
         ToggleBottomPanel,
         ShowTerminal,
         ShowGit,
+        ShowChanges,
         ToggleTheme,
         Quit
     ]
@@ -90,6 +91,7 @@ pub fn action(command: CommandId) -> Box<dyn Action> {
         CommandId::ToggleBottomPanel => Box::new(ToggleBottomPanel),
         CommandId::ShowTerminal => Box::new(ShowTerminal),
         CommandId::ShowGit => Box::new(ShowGit),
+        CommandId::ShowChanges => Box::new(ShowChanges),
         CommandId::ToggleTheme => Box::new(ToggleTheme),
         CommandId::Quit => Box::new(Quit),
     }
@@ -231,6 +233,7 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
     handle!(ToggleBottomPanel, ToggleBottomPanel);
     handle!(ShowTerminal, ShowTerminal);
     handle!(ShowGit, ShowGit);
+    handle!(ShowChanges, ShowChanges);
     handle!(ToggleTheme, ToggleTheme);
     handle!(Quit, Quit);
     cx.set_menus(vec![
@@ -292,6 +295,7 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
                 MenuItem::action("Next terminal", NextTerminal),
                 MenuItem::action("Previous terminal", PreviousTerminal),
                 MenuItem::action("Git", ShowGit),
+                MenuItem::action("Working changes", ShowChanges),
             ],
         },
     ]);

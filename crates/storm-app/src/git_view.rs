@@ -1,3 +1,6 @@
+mod branch_menu;
+mod log;
+
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -23,18 +26,12 @@ pub enum GitEvent {
     FocusPreview,
     Updated,
     Open(PathBuf),
-    Run(Request),
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Changes,
-    History,
-    Branches,
+    Run(Box<Request>),
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Selection {
     File(PathBuf, Area),
-    Commit(String),
+    CommitFile(String, storm_git::CommitFile),
 }
 pub struct GitView {
     root: PathBuf,
@@ -44,7 +41,10 @@ pub struct GitView {
     patch: Option<Patch>,
     selected: Option<Selection>,
     displayed: Option<Selection>,
-    page: Page,
+    filter: Option<String>,
+    selected_commit: Option<String>,
+    details: Option<storm_git::CommitDetails>,
+    log_limit: usize,
     history: Vec<storm_git::Commit>,
     revision: u64,
     reading: bool,
@@ -53,7 +53,9 @@ pub struct GitView {
     preview_error: String,
     preview_text: String,
     commit: Entity<TextareaState>,
-    branch: Entity<InputState>,
+    branch_search: Entity<InputState>,
+    log_search: Entity<InputState>,
+    _subscriptions: Vec<Subscription>,
     split: bool,
 }
 impl EventEmitter<GitEvent> for GitView {}
@@ -61,7 +63,17 @@ impl GitView {
     pub fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let diff = cx.new(|cx| DiffState::new(Vec::<DiffFile>::new(), cx));
         let commit = cx.new(|cx| TextareaState::new(window, cx));
-        let branch = cx.new(|cx| InputState::new(window, cx).placeholder("New branch name"));
+        let branch_search = cx.new(|cx| InputState::new(window, cx).placeholder("Branch…"));
+        let log_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Text, author or hash…"));
+        let subscriptions = [&branch_search, &log_search]
+            .into_iter()
+            .map(|input| {
+                cx.subscribe(input, |_, _, _: &component::input::InputEvent, cx| {
+                    cx.notify()
+                })
+            })
+            .collect();
         cx.spawn_in(window, async move |owner, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
@@ -84,7 +96,10 @@ impl GitView {
             patch: None,
             selected: None,
             displayed: None,
-            page: Page::Changes,
+            filter: None,
+            selected_commit: None,
+            details: None,
+            log_limit: 200,
             history: Vec::new(),
             revision: 0,
             reading: false,
@@ -93,7 +108,9 @@ impl GitView {
             preview_error: String::new(),
             preview_text: String::new(),
             commit,
-            branch,
+            branch_search,
+            log_search,
+            _subscriptions: subscriptions,
             split: false,
         };
         this.refresh(window, cx);
@@ -109,23 +126,61 @@ impl GitView {
         let root = self.root.clone();
         let repository = self.repository.clone();
         let selected = self.selected.clone();
-        let page = self.page;
-        let work=cx.background_spawn(async move {
-            let repository=repository.map_or_else(|| Repository::discover(&root),Ok)?;
-            let report=repository.status()?;
-            let history=if page==Page::History { repository.history()? } else { Vec::new() };
-            let selected=if page==Page::History {
-                selected.filter(|s| matches!(s,Selection::Commit(id) if history.iter().any(|c| &c.id==id))).or_else(|| history.first().map(|c| Selection::Commit(c.id.clone())))
-            } else {
-                selected.filter(|s| matches!(s,Selection::File(path,area) if report.changes.iter().any(|c| &c.path==path && if *area==Area::Index {c.staged()} else {c.unstaged()})))
-                    .or_else(|| report.changes.first().map(|c| Selection::File(c.path.clone(),if c.unstaged() {Area::Worktree} else {Area::Index})))
+        let filter = self.filter.clone();
+        let selected_commit = self.selected_commit.clone();
+        let limit = self.log_limit;
+        let work = cx.background_spawn(async move {
+            let repository = repository.map_or_else(|| Repository::discover(&root), Ok)?;
+            let report = repository.status()?;
+            let filter =
+                filter.filter(|f| f == "HEAD" || report.refs.iter().any(|b| &b.reference == f));
+            let history = repository.log(filter.as_deref(), limit)?;
+            let selected_commit = selected_commit
+                .filter(|id| history.iter().any(|c| &c.id == id))
+                .or_else(|| history.first().map(|c| c.id.clone()));
+            let details = selected_commit
+                .as_ref()
+                .map(|id| repository.commit_details(id))
+                .transpose()?;
+            let selected = selected.filter(|s| match s {
+                Selection::File(path, area) => report.changes.iter().any(|c| {
+                    &c.path == path
+                        && if *area == Area::Index {
+                            c.staged()
+                        } else {
+                            c.unstaged()
+                        }
+                }),
+                Selection::CommitFile(_, _) => true,
+            });
+            let mut patch = None;
+            let preview = match &selected {
+                Some(Selection::File(path, area)) => repository
+                    .patch(
+                        report.changes.iter().find(|c| &c.path == path).unwrap(),
+                        *area,
+                    )
+                    .map(|p| {
+                        let text = p.text();
+                        patch = Some(p);
+                        text
+                    }),
+                Some(Selection::CommitFile(id, file)) => {
+                    repository.commit_file_diff(id, Some(file))
+                }
+                None => Ok(String::new()),
             };
-            let mut patch=None;
-            let preview=match &selected {
-                Some(Selection::File(path,area)) => repository.patch(report.changes.iter().find(|c| &c.path==path).unwrap(),*area).map(|p| { let text=p.text(); patch=Some(p);text }),
-                Some(Selection::Commit(id)) => repository.commit_diff(id), None => Ok(String::new()),
-            };
-            Ok::<_,anyhow::Error>((repository,report,history,selected,patch,preview))
+            Ok::<_, anyhow::Error>((
+                repository,
+                report,
+                history,
+                filter,
+                selected_commit,
+                details,
+                selected,
+                patch,
+                preview,
+            ))
         });
         cx.spawn_in(window,async move |owner,cx| {
             let result=work.await;
@@ -133,7 +188,8 @@ impl GitView {
                 this.reading=false;
                 if revision!=this.revision { this.refresh(window,cx); return; }
                 match result {
-                    Ok((repository,report,history,selected,patch,preview)) => {
+                    Ok((repository,report,history,filter,selected_commit,details,selected,patch,preview)) => {
+                        this.filter=filter; this.selected_commit=selected_commit; this.details=details;
                         this.repository=Some(repository);this.report=report;this.history=history;this.displayed=selected.clone();this.selected=selected;
                         let preview_text=preview.as_ref().map(String::as_str).unwrap_or("").to_owned();
                         let (files,error)=match preview {
@@ -165,32 +221,47 @@ impl GitView {
         cx.emit(GitEvent::Preview);
         cx.notify();
     }
-    fn page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_commit(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending {
             return;
         }
         self.revision += 1;
-        self.page = page;
+        self.selected_commit = Some(id);
+        self.details = None;
         self.refresh(window, cx);
-        if page == Page::History {
-            cx.emit(GitEvent::Preview);
+        cx.notify();
+    }
+    fn filter_branch(
+        &mut self,
+        reference: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending {
+            return;
         }
+        self.filter = reference;
+        self.selected_commit = None;
+        self.details = None;
+        self.revision += 1;
+        self.refresh(window, cx);
         cx.notify();
     }
     fn run(&mut self, operation: Operation, cx: &mut Context<Self>) {
-        if self.pending || self.reading {
+        if self.pending {
             return;
         }
         let Some(repository) = self.repository.clone() else {
             return;
         };
+        self.revision += 1;
         self.pending = true;
         self.outcome = format!("{}…", operation.label());
-        cx.emit(GitEvent::Run(Request {
+        cx.emit(GitEvent::Run(Box::new(Request {
             repository,
             operation,
             stamp: self.report.stamp.clone(),
-        }));
+        })));
         cx.notify();
     }
     pub fn finish(
@@ -235,11 +306,18 @@ impl GitView {
                     color,
                 )
             }
-            Some(Selection::Commit(id)) => (
-                format!("Commit {} · diff", &id[..id.len().min(8)]),
-                IconName::GitBranch,
-                if dark { 0x7db6ea } else { 0x326ca8 },
-            ),
+            Some(Selection::CommitFile(id, file)) => {
+                let (icon, _) = crate::workspace::file_icon(&file.path, dark);
+                (
+                    format!(
+                        "{} · {}",
+                        file.path.file_name().unwrap_or_default().to_string_lossy(),
+                        &id[..id.len().min(8)]
+                    ),
+                    icon,
+                    commit_color(file.status, dark),
+                )
+            }
             None => (
                 "Git diff".into(),
                 IconName::GitBranch,
@@ -282,7 +360,7 @@ impl GitView {
                     cx.notify();
                 })),
         );
-        if let Some((change, area)) = selected_change.filter(|_| self.page != Page::History) {
+        if let Some((change, area)) = selected_change {
             let open = self.report.root.join(&change.path);
             let stage = change.clone();
             toolbar = toolbar
@@ -327,7 +405,7 @@ impl GitView {
             .gap_1()
             .px_2()
             .overflow_x_scroll();
-        if let Some(patch) = self.patch.as_ref().filter(|_| self.page != Page::History) {
+        if let Some(patch) = self.patch.as_ref() {
             for (index, hunk) in patch.hunks.iter().enumerate() {
                 let patch = patch.clone();
                 hunks = hunks.child(
@@ -477,253 +555,6 @@ impl GitView {
         list.into_any_element()
     }
 }
-impl Render for GitView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let disabled = self.pending || self.reading || self.repository.is_none();
-        let summary = format!(
-            "{} · {}{}{}",
-            self.report.branch,
-            self.report
-                .upstream
-                .as_ref()
-                .map_or("no upstream".into(), |u| format!(
-                    "{u} ↑{} ↓{}",
-                    self.report.ahead, self.report.behind
-                )),
-            if self.report.state.is_empty() {
-                ""
-            } else {
-                " · "
-            },
-            self.report.state
-        );
-        let mut controls = div()
-            .id("git-controls")
-            .overflow_x_scroll()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .child(
-                Button::new("git-changes-page")
-                    .ghost()
-                    .small()
-                    .label("Changes")
-                    .selected(self.page == Page::Changes)
-                    .disabled(self.pending)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.page(Page::Changes, window, cx)),
-                    ),
-            )
-            .child(
-                Button::new("git-history-page")
-                    .ghost()
-                    .small()
-                    .label("History")
-                    .selected(self.page == Page::History)
-                    .disabled(self.pending)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.page(Page::History, window, cx)),
-                    ),
-            )
-            .child(
-                Button::new("git-branches-page")
-                    .ghost()
-                    .small()
-                    .label("Branches")
-                    .selected(self.page == Page::Branches)
-                    .disabled(self.pending)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.page(Page::Branches, window, cx)),
-                    ),
-            )
-            .child(
-                Button::new("git-show-diff")
-                    .ghost()
-                    .small()
-                    .label("Show diff")
-                    .disabled(self.selected.is_none())
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GitEvent::Preview))),
-            )
-            .child(div().flex_1().min_w_0().text_xs().child(summary))
-            .child(
-                Button::new("git-pull")
-                    .ghost()
-                    .small()
-                    .label("Pull · ff only")
-                    .disabled(disabled || self.report.upstream.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.run(Operation::Pull, cx))),
-            );
-        for remote in &self.report.remotes {
-            let fetch = remote.clone();
-            let push = remote.clone();
-            controls = controls
-                .child(
-                    Button::new(SharedString::from(format!("fetch-{remote}")))
-                        .ghost()
-                        .small()
-                        .label(format!("Fetch {remote}"))
-                        .disabled(disabled)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.run(Operation::Fetch(fetch.clone()), cx)
-                        })),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("push-{remote}")))
-                        .ghost()
-                        .small()
-                        .label(format!("Push {remote}"))
-                        .disabled(disabled)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.run(Operation::Push(push.clone()), cx)
-                        })),
-                );
-        }
-        let left = match self.page {
-            Page::Changes => self.change_list(cx),
-            Page::History => div()
-                .flex()
-                .flex_col()
-                .children(self.history.iter().map(|commit| {
-                    let id = commit.id.clone();
-                    let active = self.selected == Some(Selection::Commit(id.clone()));
-                    Button::new(SharedString::from(id.clone()))
-                        .ghost()
-                        .small()
-                        .w_full()
-                        .selected(active)
-                        .label(format!(
-                            "{} {} · {}",
-                            &id[..8],
-                            commit.subject,
-                            commit.author
-                        ))
-                        .disabled(self.pending)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select(Selection::Commit(id.clone()), window, cx)
-                        }))
-                }))
-                .when(self.history.is_empty(), |el| {
-                    el.child(div().p_2().child("No commits yet"))
-                })
-                .into_any_element(),
-            Page::Branches => div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_2()
-                .child(Input::new(&self.branch).small())
-                .child(
-                    Button::new("git-create-branch")
-                        .small()
-                        .label("Create branch")
-                        .disabled(disabled)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.run(
-                                Operation::CreateBranch(
-                                    this.branch.read(cx).value().trim().to_owned(),
-                                ),
-                                cx,
-                            )
-                        })),
-                )
-                .children(self.report.branches.iter().map(|branch| {
-                    let branch = branch.clone();
-                    Button::new(SharedString::from(format!("branch-{branch}")))
-                        .ghost()
-                        .small()
-                        .w_full()
-                        .label(format!("Switch to {branch}"))
-                        .selected(self.report.branch == branch)
-                        .disabled(disabled || self.report.branch == branch)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.run(Operation::SwitchBranch(branch.clone()), cx)
-                        }))
-                }))
-                .into_any_element(),
-        };
-        let commit_panel = div()
-            .id("git-commit-panel")
-            .w(px(320.))
-            .flex_shrink_0()
-            .h_full()
-            .overflow_y_scroll()
-            .p_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .text_xs()
-                    .child("Commit message · staged changes only"),
-            )
-            .child(
-                Textarea::new(&self.commit)
-                    .h(px(64.))
-                    .w_full()
-                    .font_family("Menlo")
-                    .text_size(px(12.)),
-            )
-            .child(
-                Button::new("git-commit")
-                    .small()
-                    .w_full()
-                    .label("Commit staged")
-                    .disabled(
-                        disabled
-                            || !self.report.changes.iter().any(|c| c.staged())
-                            || self.report.changes.iter().any(|c| c.conflicted()),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.run(
-                            Operation::Commit(this.commit.read(cx).value().to_string()),
-                            cx,
-                        )
-                    })),
-            );
-        let sidebar = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .id("git-file-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(left),
-            );
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(controls)
-            .when(!self.outcome.is_empty(), |el| {
-                el.child(
-                    div()
-                        .id("git-outcome")
-                        .px_2()
-                        .max_h(px(64.))
-                        .overflow_y_scroll()
-                        .text_xs()
-                        .child(Label::new(self.outcome.clone())),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(sidebar)
-                    .when(self.page == Page::Changes, |body| body.child(commit_panel)),
-            )
-    }
-}
-
 // Status colors follow the same contrast levels as the project tree in both themes.
 fn status_color(change: &storm_git::Change, dark: bool) -> u32 {
     if change.index == '?' {
@@ -753,5 +584,35 @@ impl GitPreview {
 impl Render for GitPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.git.update(cx, |git, cx| git.render_preview(cx))
+    }
+}
+
+fn commit_color(status: char, dark: bool) -> u32 {
+    match (status, dark) {
+        ('A', true) => 0x8ac99b,
+        ('A', false) => 0x347a48,
+        ('D', true) => 0xed928e,
+        ('D', false) => 0xb44c48,
+        (_, true) => 0x7db6ea,
+        (_, false) => 0x326ca8,
+    }
+}
+
+pub struct GitChanges {
+    git: Entity<GitView>,
+    _subscription: Subscription,
+}
+impl GitChanges {
+    pub fn new(git: Entity<GitView>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.observe(&git, |_, _, cx| cx.notify());
+        Self {
+            git,
+            _subscription: subscription,
+        }
+    }
+}
+impl Render for GitChanges {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.git.update(cx, |git, cx| git.render_changes(cx))
     }
 }

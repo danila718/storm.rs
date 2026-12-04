@@ -19,19 +19,12 @@ impl Workspace {
                 cx.notify();
             }
             GitEvent::Open(path) => self.open_path(path.clone(), None, window, cx),
-            GitEvent::Run(request) => self.run_git(git, request.clone(), window, cx),
+            GitEvent::Run(request) => self.run_git(git, *request.clone(), window, cx),
         }
     }
     pub(super) fn show_git_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.git_preview.is_none() || self.closing || self.restoring {
             return;
-        }
-        if !self.git_preview_open && self.settings.bottom_panel == BottomPanel::Git {
-            self.settings.bottom_height = self.settings.bottom_height.min(260);
-            self.row_layout.update(cx, |state, cx| {
-                state.resize_panel(1, px(f32::from(self.settings.bottom_height)), window, cx);
-            });
-            self.persist(cx);
         }
         self.git_preview_open = true;
         self.git_preview_active = true;

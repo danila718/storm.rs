@@ -22,6 +22,7 @@ storm.rs — нативная IDE на Rust с универсальной язы
 - [ADR-0006: операции Git и согласование документов](adr/0006-git-operations.md).
 - [Этап 6: Git GUI и проверки](plans/0007-git.md).
 - [ADR-0007: навигация по коду и история переходов](adr/0007-code-navigation.md).
+- [ADR-0008: Git log и контекстные действия с ветками](adr/0008-git-log-and-branches.md).
 
 ## Как разделяем ADR и планы
 

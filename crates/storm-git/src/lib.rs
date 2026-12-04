@@ -1,6 +1,10 @@
 //! System Git service. All methods perform blocking IO and belong on a background worker.
+mod branches;
+mod history;
 mod patch;
 use anyhow::{Context, Result, bail, ensure};
+pub use branches::Branch;
+pub use history::{Commit, CommitDetails, CommitFile};
 pub use patch::{Area, Hunk, Patch};
 use sha2::{Digest, Sha256};
 use std::{
@@ -43,15 +47,9 @@ pub struct Status {
     pub behind: usize,
     pub state: String,
     pub branches: Vec<String>,
+    pub refs: Vec<Branch>,
     pub remotes: Vec<String>,
     pub stamp: Vec<u8>,
-}
-#[derive(Clone, Debug)]
-pub struct Commit {
-    pub id: String,
-    pub author: String,
-    pub date: String,
-    pub subject: String,
 }
 #[derive(Clone, Debug)]
 pub enum Operation {
@@ -60,6 +58,11 @@ pub enum Operation {
     Hunk { patch: Patch, index: usize },
     Commit(String),
     CreateBranch(String),
+    CreateBranchFrom { name: String, source: Branch },
+    Checkout(Branch),
+    Merge(Branch),
+    Update(Branch),
+    DeleteBranch(Branch),
     SwitchBranch(String),
     Fetch(String),
     Pull,
@@ -67,7 +70,10 @@ pub enum Operation {
 }
 impl Operation {
     pub fn changes_worktree(&self) -> bool {
-        matches!(self, Self::SwitchBranch(_) | Self::Pull)
+        matches!(
+            self,
+            Self::SwitchBranch(_) | Self::Checkout(_) | Self::Merge(_) | Self::Pull
+        ) || matches!(self, Self::Update(branch) if branch.current)
     }
     pub fn affects_buffer(&self, root: &Path, path: &Path) -> bool {
         match self {
@@ -76,7 +82,12 @@ impl Operation {
                     || c.original.as_ref().is_some_and(|p| root.join(p) == path)
             }
             Self::Hunk { patch, .. } => root.join(&patch.change.path) == path,
-            Self::Commit(_) | Self::SwitchBranch(_) | Self::Pull => true,
+            Self::Commit(_)
+            | Self::SwitchBranch(_)
+            | Self::Checkout(_)
+            | Self::Merge(_)
+            | Self::Pull => true,
+            Self::Update(branch) => branch.current,
             _ => false,
         }
     }
@@ -92,7 +103,11 @@ impl Operation {
                 }
             }
             Self::Commit(_) => "Commit",
-            Self::CreateBranch(_) => "Create branch",
+            Self::CreateBranch(_) | Self::CreateBranchFrom { .. } => "Create branch",
+            Self::Checkout(_) => "Checkout branch",
+            Self::Merge(_) => "Merge into current branch",
+            Self::Update(_) => "Update branch (fast-forward only)",
+            Self::DeleteBranch(_) => "Delete branch",
             Self::SwitchBranch(_) => "Switch branch",
             Self::Fetch(_) => "Fetch",
             Self::Pull => "Pull (fast-forward only)",
@@ -201,6 +216,11 @@ impl Repository {
         if changes.iter().any(Change::conflicted) {
             states.push("conflicts");
         }
+        let refs = self.read_branches()?;
+        for branch in &refs {
+            hash.update(format!("{branch:?}"));
+        }
+        hash.update(states.join(" · "));
         Ok(Status {
             root: self.root.clone(),
             changes,
@@ -210,11 +230,12 @@ impl Repository {
             ahead,
             behind,
             state: states.join(" · "),
-            branches: lines(self.bytes(&[
-                "for-each-ref",
-                "--format=%(refname:short)",
-                "refs/heads/",
-            ])?),
+            branches: refs
+                .iter()
+                .filter(|b| !b.is_remote())
+                .map(|b| b.name.clone())
+                .collect(),
+            refs,
             remotes: lines(self.bytes(&["remote"])?),
             stamp: hash.finalize().to_vec(),
         })
@@ -268,42 +289,6 @@ impl Repository {
         );
         Ok(Patch::new(change.clone(), area, output.stdout))
     }
-    pub fn history(&self) -> Result<Vec<Commit>> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.optional(&["rev-parse", "--verify", "HEAD"]).is_none() {
-            return Ok(Vec::new());
-        }
-        let bytes = self.bytes(&["log", "-100", "--format=%H%x00%an%x00%aI%x00%s", "-z"])?;
-        let fields: Vec<_> = bytes.split(|b| *b == 0).collect();
-        Ok(fields
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|p| Commit {
-                id: String::from_utf8_lossy(p[0]).into(),
-                author: String::from_utf8_lossy(p[1]).into(),
-                date: String::from_utf8_lossy(p[2]).into(),
-                subject: String::from_utf8_lossy(p[3]).into(),
-            })
-            .collect())
-    }
-    pub fn commit_diff(&self, id: &str) -> Result<String> {
-        ensure!(
-            matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()),
-            "Invalid commit id"
-        );
-        Ok(String::from_utf8_lossy(&self.bytes(&[
-            "show",
-            "--format=fuller",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--color=never",
-            "--root",
-            id,
-            "--",
-        ])?)
-        .into())
-    }
     pub fn execute(&self, op: &Operation, stamp: &[u8]) -> Result<String> {
         let _guard = self
             .lock
@@ -314,9 +299,17 @@ impl Repository {
             current.stamp == stamp,
             "Repository changed since this view was loaded. Refresh and retry."
         );
+        if let Some(result) = self.execute_branch(op, &current) {
+            return result;
+        }
         let mut args: Vec<OsString> = Vec::new();
         let mut input = None;
         match op {
+            Operation::CreateBranchFrom { .. }
+            | Operation::Checkout(_)
+            | Operation::Merge(_)
+            | Operation::Update(_)
+            | Operation::DeleteBranch(_) => unreachable!("handled above"),
             Operation::Stage(c) | Operation::Unstage(c) => {
                 ensure!(
                     current.changes.contains(c),

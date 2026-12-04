@@ -54,6 +54,7 @@ pub struct Workspace {
     terminal: Option<Entity<crate::terminal_panel::TerminalPanel>>,
     git: Option<Entity<crate::git_view::GitView>>,
     git_preview: Option<Entity<crate::git_view::GitPreview>>,
+    git_changes: Option<Entity<crate::git_view::GitChanges>>,
     git_preview_open: bool,
     git_preview_active: bool,
     lsp: Option<storm_lsp::Hub>,
@@ -127,6 +128,7 @@ impl Workspace {
             terminal: None,
             git: None,
             git_preview: None,
+            git_changes: None,
             git_preview_open: false,
             git_preview_active: false,
             lsp: None,
@@ -177,6 +179,7 @@ impl Workspace {
                 | CommandId::ToggleBottomPanel
                 | CommandId::ShowTerminal
                 | CommandId::ShowGit
+                | CommandId::ShowChanges
         );
         if self.closing || (self.restoring || self.git_mutating) && !panel_command {
             return;
@@ -247,6 +250,7 @@ impl Workspace {
                 return;
             }
             CommandId::SearchProject => {
+                self.settings.sidebar_changes = false;
                 self.search_mode = true;
                 self.settings.sidebar_visible = true;
                 self.search_input
@@ -333,7 +337,14 @@ impl Workspace {
                 return;
             }
             CommandId::ToggleSidebar => {
-                self.settings.sidebar_visible = !self.settings.sidebar_visible
+                self.settings.sidebar_visible =
+                    !self.settings.sidebar_visible || self.settings.sidebar_changes;
+                self.settings.sidebar_changes = false;
+            }
+            CommandId::ShowChanges => {
+                self.settings.sidebar_visible = true;
+                self.settings.sidebar_changes = true;
+                self.search_mode = false;
             }
             CommandId::ToggleBottomPanel => {
                 self.settings.bottom_visible = !self.settings.bottom_visible
@@ -347,7 +358,10 @@ impl Workspace {
             }
             CommandId::ShowGit => {
                 self.settings.bottom_panel = BottomPanel::Git;
-                self.settings.bottom_height = self.settings.bottom_height.max(220);
+                self.settings.bottom_height = self.settings.bottom_height.max(340);
+                self.row_layout.update(cx, |state, cx| {
+                    state.resize_panel(1, px(f32::from(self.settings.bottom_height)), window, cx)
+                });
                 self.settings.bottom_visible = true;
             }
             CommandId::ToggleTheme => {
@@ -550,6 +564,7 @@ impl Workspace {
                 |this, git, event, window, cx| this.git_event(git.clone(), event, window, cx),
             ));
             self.git_preview = Some(cx.new(|cx| crate::git_view::GitPreview::new(git.clone(), cx)));
+            self.git_changes = Some(cx.new(|cx| crate::git_view::GitChanges::new(git.clone(), cx)));
             self.git = Some(git);
         }
         if self.terminal.is_none() {
@@ -641,8 +656,17 @@ impl Workspace {
                 "tool-project",
                 "Project",
                 IconName::FolderTree,
-                self.settings.sidebar_visible && !self.search_mode,
+                self.settings.sidebar_visible
+                    && !self.search_mode
+                    && !self.settings.sidebar_changes,
                 "project tree",
+            ),
+            CommandId::ShowChanges => (
+                "tool-changes",
+                "Changes",
+                IconName::GitPullRequest,
+                self.settings.sidebar_visible && self.settings.sidebar_changes,
+                "working changes",
             ),
             CommandId::ShowTerminal => (
                 "tool-terminal",
@@ -679,7 +703,19 @@ impl Workspace {
                 self.settings.shortcut(command)
             ))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if command == CommandId::ToggleSidebar && this.search_mode {
+                if command == CommandId::ShowChanges
+                    && this.settings.sidebar_changes
+                    && this.settings.sidebar_visible
+                {
+                    this.settings.sidebar_visible = false;
+                    this.persist(cx);
+                    cx.notify();
+                    return;
+                }
+                if command == CommandId::ToggleSidebar
+                    && (this.search_mode || this.settings.sidebar_changes)
+                {
+                    this.settings.sidebar_changes = false;
                     this.search_mode = false;
                     this.settings.sidebar_visible = true;
                     this.persist(cx);
@@ -780,7 +816,7 @@ impl Render for Workspace {
         let sidebar = self.project_sidebar(cx);
         let editor = self.editor_groups(cx);
         let bottom = self.bottom(cx);
-        let layout = h_resizable("workspace-columns")
+        let top = h_resizable("workspace-columns")
             .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
                 if let Some(width) = state.read(cx).sizes().first() {
                     let width = f32::from(*width).round().clamp(180., 480.) as u16;
@@ -798,33 +834,30 @@ impl Render for Workspace {
                     .fixed()
                     .child(sidebar),
             )
+            .child(resizable_panel().child(editor));
+        let layout = v_resizable("workspace-rows")
+            .with_state(&self.row_layout)
+            .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
+                if let Some(height) = state.read(cx).sizes().get(1) {
+                    let height = f32::from(*height).round().clamp(120., 600.) as u16;
+                    if height != this.settings.bottom_height {
+                        this.settings.bottom_height = height;
+                        this.persist(cx);
+                    }
+                }
+            }))
             .child(
-                resizable_panel().child(
-                    v_resizable("workspace-rows")
-                        .with_state(&self.row_layout)
-                        .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
-                            if let Some(height) = state.read(cx).sizes().get(1) {
-                                let height = f32::from(*height).round().clamp(120., 600.) as u16;
-                                if height != this.settings.bottom_height {
-                                    this.settings.bottom_height = height;
-                                    this.persist(cx);
-                                }
-                            }
-                        }))
-                        .child(
-                            resizable_panel()
-                                .size_range(px(200.)..Pixels::MAX)
-                                .child(editor),
-                        )
-                        .child(
-                            resizable_panel()
-                                .visible(self.settings.bottom_visible)
-                                .size(px(f32::from(self.settings.bottom_height)))
-                                .size_range(px(120.)..px(600.))
-                                .fixed()
-                                .child(bottom),
-                        ),
-                ),
+                resizable_panel()
+                    .size_range(px(200.)..Pixels::MAX)
+                    .child(top),
+            )
+            .child(
+                resizable_panel()
+                    .visible(self.settings.bottom_visible)
+                    .size(px(f32::from(self.settings.bottom_height)))
+                    .size_range(px(120.)..px(600.))
+                    .fixed()
+                    .child(bottom),
             );
         div()
             .id("workspace")
@@ -944,6 +977,7 @@ impl Render for Workspace {
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .child(self.tool_window_button(CommandId::ToggleSidebar, cx))
+                    .child(self.tool_window_button(CommandId::ShowChanges, cx))
                     .child(self.tool_window_button(CommandId::ShowTerminal, cx))
                     .child(self.tool_window_button(CommandId::ShowGit, cx))
                     .child(

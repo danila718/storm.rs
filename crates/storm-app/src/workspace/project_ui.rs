@@ -296,7 +296,17 @@ impl Workspace {
             .to_string_lossy()
             .into_owned();
         let owner = cx.entity().downgrade();
-        let content = if self.search_mode {
+        let content = if self.settings.sidebar_changes {
+            self.git_changes
+                .clone()
+                .map(IntoElement::into_any_element)
+                .unwrap_or_else(|| {
+                    div()
+                        .p_3()
+                        .child("Trust the project and start tools to view changes")
+                        .into_any_element()
+                })
+        } else if self.search_mode {
             let results = self.search_results.hits.clone();
             let search_owner = owner.clone();
             div()
@@ -577,9 +587,11 @@ impl Workspace {
                             .ghost()
                             .small()
                             .label("Files")
-                            .selected(!self.search_mode)
+                            .selected(!self.search_mode && !self.settings.sidebar_changes)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.search_mode = false;
+                                this.settings.sidebar_changes = false;
+                                this.persist(cx);
                                 cx.notify();
                             })),
                     )
@@ -587,7 +599,11 @@ impl Workspace {
                         "search-mode",
                         "Search",
                         CommandId::SearchProject,
-                    )),
+                    ))
+                    .child(
+                        Self::command_button("changes-mode", "Changes", CommandId::ShowChanges)
+                            .selected(self.settings.sidebar_changes),
+                    ),
             )
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()

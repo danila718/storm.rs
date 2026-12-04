@@ -5,6 +5,15 @@ struct Repo {
     repo: Repository,
 }
 impl Repo {
+    fn branch(&self, name: &str) -> Branch {
+        self.repo
+            .status()
+            .unwrap()
+            .refs
+            .into_iter()
+            .find(|b| b.name == name)
+            .unwrap()
+    }
     fn new() -> Result<Self> {
         let dir = tempfile::tempdir()?;
         command(dir.path(), &["init", "-q", "-b", "master"]);
@@ -45,6 +54,130 @@ impl Repo {
         self.git(&["add", "."]);
         self.git(&["commit", "-qm", "initial"]);
     }
+}
+
+#[test]
+fn log_filters_commit_files_and_branch_menu_merge() -> Result<()> {
+    let r = Repo::new()?;
+    r.seed();
+    let initial = r.repo.history()?[0].id.clone();
+    let root = r.repo.commit_details(&initial)?;
+    assert_eq!(root.files[0].status, 'A');
+    assert!(
+        r.repo
+            .commit_file_diff(&initial, Some(&root.files[0]))?
+            .contains("+line 0")
+    );
+    r.exec(Operation::CreateBranchFrom {
+        name: "feature/ui".into(),
+        source: r.branch("master"),
+    })?;
+    r.exec(Operation::Checkout(r.branch("feature/ui")))?;
+    r.git(&["mv", "code.php", "renamed\nю.php"]);
+    r.write("new.json", "{}\n");
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "feature with rename"]);
+    let feature = r.branch("feature/ui");
+    let details = r.repo.commit_details(&feature.id)?;
+    let renamed = details.files.iter().find(|f| f.status == 'R').unwrap();
+    assert_eq!(renamed.original, Some("code.php".into()));
+    assert_eq!(renamed.path, PathBuf::from("renamed\nю.php"));
+    let diff = r.repo.commit_file_diff(&feature.id, Some(renamed))?;
+    assert!(diff.contains("rename from code.php"));
+    assert!(!diff.contains("new.json"));
+    assert_eq!(r.repo.log(Some("refs/heads/master"), 200)?.len(), 1);
+    assert_eq!(r.repo.log(None, 200)?.len(), 2);
+    r.exec(Operation::Checkout(r.branch("master")))?;
+    let feature = r.branch("feature/ui");
+    assert!(r.exec(Operation::DeleteBranch(feature.clone())).is_err());
+    r.write("main.txt", "main\n");
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "main divergence"]);
+    r.exec(Operation::CreateBranchFrom {
+        name: "from-feature".into(),
+        source: feature.clone(),
+    })?;
+    assert_eq!(r.branch("from-feature").id, feature.id);
+    assert_eq!(r.repo.status()?.branch, "master");
+    r.exec(Operation::Merge(feature.clone()))?;
+    let log = r.repo.history()?;
+    assert_eq!(log[0].parents.len(), 2);
+    let merge = r.repo.commit_details(&log[0].id)?;
+    assert!(merge.merge);
+    assert!(merge.files.iter().any(|f| f.path == Path::new("new.json")));
+    assert!(!merge.files.iter().any(|f| f.path == Path::new("main.txt")));
+    r.exec(Operation::DeleteBranch(feature))?;
+    assert!(r.exec(Operation::DeleteBranch(r.branch("master"))).is_err());
+    let stale = r.repo.status()?;
+    r.git(&["branch", "external"]);
+    assert!(
+        r.repo
+            .execute(&Operation::CreateBranch("no-stale".into()), &stale.stamp)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn update_inactive_branch_remote_checkout_and_guarded_remote_delete() -> Result<()> {
+    let r = Repo::new()?;
+    r.seed();
+    let remote = tempfile::tempdir()?;
+    command(remote.path(), &["init", "--bare", "-q", "-b", "master"]);
+    r.git(&["remote", "add", "origin", remote.path().to_str().unwrap()]);
+    r.exec(Operation::Push("origin".into()))?;
+    r.exec(Operation::CreateBranch("tracking".into()))?;
+    r.git(&["branch", "--set-upstream-to=origin/master", "tracking"]);
+    let peer = Repo::new()?;
+    peer.git(&["remote", "add", "origin", remote.path().to_str().unwrap()]);
+    peer.git(&["fetch", "origin"]);
+    peer.git(&["reset", "--hard", "origin/master"]);
+    peer.write("remote.txt", "remote\n");
+    peer.git(&["add", "."]);
+    peer.git(&["commit", "-qm", "remote update"]);
+    peer.git(&["push", "origin", "master", "master:topic"]);
+    let head = r.branch("master").id;
+    r.exec(Operation::Update(r.branch("tracking")))?;
+    assert_eq!(r.branch("master").id, head);
+    assert_ne!(r.branch("tracking").id, head);
+    assert!(!r.path().join("remote.txt").exists());
+    r.exec(Operation::Update(r.branch("master")))?;
+    assert!(r.path().join("remote.txt").exists());
+    r.exec(Operation::Checkout(r.branch("origin/topic")))?;
+    assert_eq!(r.repo.status()?.branch, "topic");
+    assert_eq!(r.repo.status()?.upstream.as_deref(), Some("origin/topic"));
+    assert!(r.path().join("remote.txt").exists());
+    r.exec(Operation::Checkout(r.branch("master")))?;
+    let stale_remote = r.branch("origin/topic");
+    peer.write("later.txt", "later\n");
+    peer.git(&["add", "."]);
+    peer.git(&["commit", "-qm", "later"]);
+    peer.git(&["push", "origin", "master:topic"]);
+    assert!(r.exec(Operation::DeleteBranch(stale_remote)).is_err());
+    r.exec(Operation::Fetch("origin".into()))?;
+    r.exec(Operation::DeleteBranch(r.branch("origin/topic")))?;
+    assert!(command(remote.path(), &["for-each-ref", "refs/heads/topic"]).is_empty());
+    // Diverged inactive branches must not be reset or checked out by Update.
+    r.exec(Operation::Checkout(r.branch("tracking")))?;
+    r.write("local.txt", "local\n");
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "local"]);
+    r.exec(Operation::Checkout(r.branch("master")))?;
+    peer.git(&["push", "origin", "master"]);
+    let before = r.branch("tracking").id;
+    assert!(r.exec(Operation::Update(r.branch("tracking"))).is_err());
+    assert_eq!(r.branch("tracking").id, before);
+    assert_eq!(r.repo.status()?.branch, "master");
+    // A linked worktree must keep exclusive ownership of its checked-out branch.
+    let worktree_parent = tempfile::tempdir()?;
+    let worktree = worktree_parent.path().join("linked\nю");
+    r.git(&["worktree", "add", worktree.to_str().unwrap(), "tracking"]);
+    let linked = r.branch("tracking");
+    assert!(linked.worktree.is_some());
+    assert!(r.exec(Operation::Update(linked.clone())).is_err());
+    assert!(r.exec(Operation::DeleteBranch(linked.clone())).is_err());
+    assert!(r.exec(Operation::Checkout(linked)).is_err());
+    Ok(())
 }
 fn command(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -252,11 +385,7 @@ fn merge_conflicts_can_be_opened_and_resolved_without_losing_state() -> Result<(
     r.git(&["checkout", "master"]);
     r.write("code.php", "master\n");
     r.git(&["commit", "-am", "master", "-q"]);
-    let failed = Command::new("git")
-        .args(["merge", "other"])
-        .current_dir(r.path())
-        .output()?;
-    assert!(!failed.status.success());
+    assert!(r.exec(Operation::Merge(r.branch("other"))).is_err());
     assert!(r.change("code.php").conflicted());
     assert!(r.repo.status()?.state.contains("merge"));
     assert!(r.exec(Operation::Commit("not resolved".into())).is_err());

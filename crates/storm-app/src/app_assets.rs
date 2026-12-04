@@ -19,7 +19,8 @@ assets::icon_assets!(
         Package,
         X,
         ArrowLeft,
-        ArrowRight
+        ArrowRight,
+        GitPullRequest
     ]
 );
 

@@ -60,12 +60,13 @@ pub enum CommandId {
     ToggleBottomPanel,
     ShowTerminal,
     ShowGit,
+    ShowChanges,
     ToggleTheme,
     Quit,
 }
 
 impl CommandId {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::StopLanguageServers,
         Self::GoToDefinition,
         Self::FindReferences,
@@ -104,6 +105,7 @@ impl CommandId {
         Self::ToggleBottomPanel,
         Self::ShowTerminal,
         Self::ShowGit,
+        Self::ShowChanges,
         Self::ToggleTheme,
         Self::Quit,
     ];
@@ -149,6 +151,7 @@ impl CommandId {
             Self::ToggleBottomPanel => "Toggle bottom panel",
             Self::ShowTerminal => "Show terminal",
             Self::ShowGit => "Show Git",
+            Self::ShowChanges => "Show working changes",
             Self::ToggleTheme => "Switch light / dark theme",
             Self::Quit => "Quit storm.rs",
         }
@@ -195,6 +198,7 @@ impl CommandId {
             Self::ToggleBottomPanel => "cmd-j",
             Self::ShowTerminal => "ctrl-`",
             Self::ShowGit => "cmd-shift-g",
+            Self::ShowChanges => "cmd-alt-0",
             Self::ToggleTheme => "cmd-alt-t",
             Self::Quit => "cmd-q",
         }
@@ -212,6 +216,7 @@ pub struct Settings {
     pub theme: ThemePreference,
     pub font_size: u16,
     pub sidebar_visible: bool,
+    pub sidebar_changes: bool,
     pub sidebar_width: u16,
     pub bottom_visible: bool,
     pub bottom_height: u16,
@@ -229,6 +234,7 @@ impl Default for Settings {
             theme: ThemePreference::Dark,
             font_size: 14,
             sidebar_visible: true,
+            sidebar_changes: false,
             sidebar_width: 250,
             bottom_visible: true,
             bottom_height: 210,
