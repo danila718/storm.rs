@@ -22,6 +22,12 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked --workspace
+      - name: Update packaging and native driver
+        run: |
+          python3 scripts/test_update_packaging.py
+          mkdir -p .local
+          clang -fobjc-arc -fblocks -I crates/storm-updater/native crates/storm-updater/native/driver_test.m -framework AppKit -framework Foundation -o .local/driver-test
+          .local/driver-test
       - name: Rust language profile
         run: cargo test --locked -p storm-lsp --test rust -- --ignored
       - name: Build application

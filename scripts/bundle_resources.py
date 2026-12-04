@@ -56,11 +56,20 @@ def install_resources(contents: Path) -> None:
 
 
 def replace_contents(staged: Path, destination: Path) -> None:
-    """Atomic per-file replacement keeps already running executable mappings intact."""
-    for source in sorted(staged.rglob("*")):
-        target = destination / source.relative_to(staged)
-        if source.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            source.replace(target)
+    """Replace the directory without dereferencing Sparkle framework symlinks.
+
+    Running executable mappings survive rename. Roll back if the second rename fails.
+    Staging and destination are on the same filesystem (both packaging callers).
+    """
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        backup = Path(temp) / "Contents"
+        had_previous = destination.exists()
+        if had_previous:
+            destination.replace(backup)
+        try:
+            staged.replace(destination)
+        except BaseException:
+            if had_previous:
+                backup.replace(destination)
+            raise

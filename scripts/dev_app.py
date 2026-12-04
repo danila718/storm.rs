@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory(dir=bundle.parent) as temp:
         "CFBundlePackageType": "APPL", "CFBundleShortVersionString": version,
         "CFBundleVersion": build, "CFBundleIconFile": "Storm.icns",
         "LSMinimumSystemVersion": "15.0", "NSHighResolutionCapable": True,
+        "StormDevelopmentBundle": True,
         "LSEnvironment": {"STORM_DATA_DIR": str(root / ".local/dev-data")},
     }))
     subprocess.run(["codesign", "--force", "--sign", "-", str(staged)], check=True)

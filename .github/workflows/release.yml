@@ -1,0 +1,82 @@
+name: Release macOS
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (v0.3.0)
+        required: true
+        type: string
+      channel:
+        description: Update channel
+        default: stable
+        type: choice
+        options: [stable, preview]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_CHANNEL: ${{ inputs.channel || 'stable' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - name: Install Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - name: Validate release identity and credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          python3 scripts/release_metadata.py
+          test -n "$SPARKLE_PRIVATE_KEY" || { echo 'Set SPARKLE_PRIVATE_KEY before releasing'; exit 1; }
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo 'This release number already exists; do not overwrite it'
+            exit 1
+          fi
+      - name: Validate
+        run: |
+          cargo fmt --all -- --check
+          python3 scripts/check_boundaries.py
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+          python3 scripts/test_update_packaging.py
+          mkdir -p .local
+          clang -fobjc-arc -fblocks -I crates/storm-updater/native crates/storm-updater/native/driver_test.m -framework AppKit -framework Foundation -o .local/driver-test
+          .local/driver-test
+          python3 scripts/test_update_install.py
+      - name: Build and package
+        run: |
+          python3 scripts/package_macos.py
+          python3 scripts/package_dmg.py --app .local/dist/Storm.app
+      - name: Sign update with CI secret
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          key = Path(os.environ['RUNNER_TEMP']) / 'sparkle.key'
+          key.write_text(os.environ['SPARKLE_PRIVATE_KEY'])
+          key.chmod(0o600)
+          PY
+          python3 scripts/package_update.py --notes .local/release-notes.txt --tag "$RELEASE_TAG" --channel "$RELEASE_CHANNEL" --key-file "$RUNNER_TEMP/sparkle.key"
+      - name: Publish version assets, verify, then promote signed feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_release.py
+      - name: Remove temporary private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sparkle.key"

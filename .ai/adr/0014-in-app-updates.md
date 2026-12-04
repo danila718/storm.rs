@@ -61,6 +61,7 @@ Sparkle имеет callbacks отсрочки relaunch, но документа�
 | Часть | Ответственность |
 | --- | --- |
 | `storm-app/src/updater.rs` и подмодули | Одна updater entity на приложение, состояние интерфейса, команды, выбранный канал и расписание |
+| `storm-updater` | Безопасный Rust API, отдельный FFI и Objective-C driver; GPUI-free, загрузка встроенного framework |
 | `app_shell/closing.rs` | Подготовка всех проектов к перезапуску и разрешение установки |
 | `storm-core/settings.rs` | Пользовательская политика проверок/канал с совместимыми defaults |
 | `storm-platform` | Только общие пути и платформенные функции без зависимости от GPUI |
