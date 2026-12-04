@@ -46,6 +46,13 @@ jobs:
             echo 'This release number already exists; do not overwrite it'
             exit 1
           fi
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          # Includes dependency artifacts for both test/debug and release builds.
+          workspaces: ". -> target"
+          cache-bin: false
+          cache-on-failure: true
       - name: Validate
         run: |
           cargo fmt --all -- --check

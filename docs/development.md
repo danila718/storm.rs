@@ -343,6 +343,8 @@ cargo test --locked -p storm-terminal lazygit_uses -- --ignored
 
 Проверки GitHub Actions запускаются только при выпуске: push тега `v*` или ручной запуск `Release macOS` с существующим тегом. Обычные коммиты и pull request не расходуют минуты CI. Release workflow устанавливает rust-analyzer/rust-src, проверяет настоящий Rust-профиль, Sparkle и упаковку `.app`, ZIP и DMG. Для упаковки скачиваются закреплённые Phpactor/Laravel PHAR; их интеграционные тесты и LazyGit smoke запускаются отдельно. Результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
 
+Перед проверками `Swatinem/rust-cache@v2` восстанавливает Cargo registry/git-зависимости и результаты компиляции зависимостей из `target` для debug/test и release. Кеш сохраняется также при ошибке последующих шагов. Ключ автоматически учитывает Rust toolchain, Cargo manifests/lockfile и параметры компиляции; локальные пакеты Storm и incremental-артефакты не сохраняются. Дополнительные каталоги, `.local` и Cargo bin не кешируются. Первый запуск заполняет кеш. GitHub изолирует кеши разных тегов: новый тег не использует кеш предыдущего, но может читать кеш основной ветки. Триггеры выпуска оставлены прежними; общее использование кеша между тегами пока не настроено.
+
 ## План и решения
 
 - [Индекс документации](../.ai/README.md).
