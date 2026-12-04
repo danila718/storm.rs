@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+# Cocoa must be called on the process main thread, not libtest's worker thread.
+[[test]]
+name = "native_snapshot"
+harness = false
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

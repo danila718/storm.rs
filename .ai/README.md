@@ -13,7 +13,7 @@ storm.rs — нативная IDE на Rust с универсальной язы
 | [Этап 8: несколько проектов](plans/0009-multiple-projects.md) | Вкладки проектов, Recent projects и стартовый экран | Реализован; нативная приёмка частичная |
 | [Шаблон ADR](adr/template.md) | Основа для новых архитектурных решений | Шаблон |
 | [ADR-0014: обновления из приложения](adr/0014-in-app-updates.md) | Sparkle, release pipeline и сохранение проектов перед перезапуском | Принят |
-| [План обновления приложения](plans/0011-in-app-updates.md) | Упаковка, UI, checkpoint и реальная установка Sparkle | Реализован в 0.3.0; публичный выпуск после CI secret |
+| [План обновления приложения](plans/0011-in-app-updates.md) | Упаковка, UI, checkpoint и реальная установка Sparkle | 0.3.0 опубликован; исправления 0.3.1 |
 | [ADR-0012: Code Project и AI Workspace](adr/0012-code-project-and-ai-workspace.md) | Два типа открытия, manifest окружения и сохранение этапа 8 | Предложен |
 | [Функционал AI Workspace](plans/0010-ai-workspaces-and-agents.md) | Чаты, Codex/Claude, совместная история, порядок работ и критерии проверки | Не начат |
 | [ADR-0013: AI-треды и Git-синхронизация](adr/0013-agent-threads-and-git-sync.md) | CLI-адаптеры, локальное/общее хранение и передача работы между разработчиками | Предложен |

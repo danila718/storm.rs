@@ -32,7 +32,9 @@ static BOOL StormSecureURL(NSURL *url) {
 - (void)setPhase:(NSString *)phase message:(NSString *)message {
     self.snapshot[@"phase"] = phase;
     self.snapshot[@"message"] = message ?: @"";
-    self.snapshot[@"cancellable"] = @(self.cancellation != nil);
+    // C comparisons have type int. Boxing the expression would emit JSON 0/1,
+    // which is not a boolean for the Rust Snapshot contract.
+    self.snapshot[@"cancellable"] = self.cancellation != nil ? @YES : @NO;
 }
 - (instancetype)init {
     if (!(self = [super init])) return nil;
@@ -203,7 +205,7 @@ static BOOL StormSecureURL(NSURL *url) {
 - (void)showInstallingUpdateWithApplicationTerminated:(BOOL)terminated retryTerminatingApplication:(void (^)(void))retry {
     // A user-triggered retry remains covered by the same acknowledged checkpoint.
     self.retryTermination = terminated ? nil : retry;
-    self.snapshot[@"retry"] = @(!terminated && self.authorized);
+    self.snapshot[@"retry"] = !terminated && self.authorized ? @YES : @NO;
     [self setPhase:@"installing" message:@"Installing update and restarting…"];
 }
 - (void)showUpdateInstalledAndRelaunched:(BOOL)relaunched acknowledgement:(void (^)(void))ack { ack(); }
