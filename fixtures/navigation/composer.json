@@ -1,0 +1,4 @@
+{
+  "name": "storm/navigation-fixture",
+  "autoload": { "psr-4": { "Storm\\Navigation\\": "src/" } }
+}

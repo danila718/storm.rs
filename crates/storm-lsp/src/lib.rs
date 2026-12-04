@@ -65,7 +65,14 @@ impl Client {
             Command::new(phpactor)
         };
         command.arg("language-server");
-        let client = Self::spawn(root, command, json!({}))?;
+        // Phpactor's workspace-index throttle retains only the last pending document.
+        // Syncing several unsaved buffers can otherwise leave cross-file definitions stale.
+        // Storm already debounces didChange; index each delivered revision immediately.
+        let client = Self::spawn(
+            root,
+            command,
+            json!({"language_server_worse_reflection.workspace_index.update_interval": 0}),
+        )?;
         client.0.phpactor_compat.store(true, Ordering::Release);
         Ok(client)
     }

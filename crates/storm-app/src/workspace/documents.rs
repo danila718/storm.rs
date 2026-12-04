@@ -139,6 +139,7 @@ impl Workspace {
                         return;
                     }
                     this.generation += 1;
+                    this.navigation = Default::default();
                     this.document = None;
                     this.tabs.clear();
                     this.active = [None, None];
@@ -445,6 +446,7 @@ impl Workspace {
             &document,
             window,
             |this, document, _: &storm_editor::Changed, window, cx| {
+                this.navigation.invalidate();
                 if let Some(hub) = &this.lsp {
                     let doc = document.read(cx);
                     for server in &hub.servers {
@@ -467,6 +469,9 @@ impl Workspace {
         let focused = cx.subscribe(
             &document,
             |this, document, _: &storm_editor::Focused, cx| {
+                if this.document.as_ref() != Some(&document) {
+                    this.navigation.invalidate();
+                }
                 if let Some(tab) = this.tabs.iter().find(|t| t.document == document) {
                     if tab.group == 0 {
                         this.git_preview_active = false;
@@ -479,12 +484,26 @@ impl Workspace {
                 }
             },
         );
+        let navigate = cx.subscribe_in(
+            &document,
+            window,
+            |this, document, event: &storm_editor::Navigate, window, cx| {
+                this.activate(document.clone(), None, window, cx);
+                this.request_navigation(
+                    document.clone(),
+                    event.offset,
+                    super::navigation::Kind::Smart,
+                    window,
+                    cx,
+                );
+            },
+        );
         self.tabs.push(Tab {
             document: document.clone(),
             group,
             external: None,
             missing: false,
-            _subscriptions: vec![changed, focused],
+            _subscriptions: vec![changed, focused, navigate],
         });
         self.active[group] = Some(document.clone());
         self.attach_completion(cx);
@@ -497,6 +516,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.navigation.invalidate();
         if let Some(tab) = self.tabs.iter().find(|t| t.document == document) {
             if tab.group == 0 {
                 self.git_preview_active = false;
@@ -779,6 +799,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.navigation.invalidate();
         self.tabs.retain(|t| t.document != *document);
         for group in 0..2 {
             if self.active[group].as_ref() == Some(document) {

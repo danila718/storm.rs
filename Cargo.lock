@@ -6074,6 +6074,7 @@ dependencies = [
  "serde_json",
  "storm-core",
  "tempfile",
+ "tree-sitter",
  "tree-sitter-blade",
  "tree-sitter-containerfile",
  "tree-sitter-dotenv",

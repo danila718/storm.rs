@@ -16,6 +16,7 @@ struct ResultRow {
 }
 impl Workspace {
     pub(super) fn stop_language_servers(&mut self, cx: &mut Context<Self>) {
+        self.navigation.invalidate();
         self.language_poll = None;
         self.language_generation += 1;
         self.starting_tools = false;
@@ -230,11 +231,6 @@ impl Workspace {
         let position = json!({"line":cursor.0,"character":cursor.1});
         let mut params = json!({"position":position});
         let method = match command {
-            CommandId::GoToDefinition => "textDocument/definition",
-            CommandId::FindReferences => {
-                params["context"] = json!({"includeDeclaration":true});
-                "textDocument/references"
-            }
             CommandId::SignatureHelp => "textDocument/signatureHelp",
             CommandId::DocumentSymbols => "textDocument/documentSymbol",
             CommandId::WorkspaceSymbols => {
@@ -330,20 +326,7 @@ impl Workspace {
                     }
                     this.status = format!("{} results", rows.len()).into();
                     cx.notify();
-                    if command == CommandId::GoToDefinition
-                        && rows.len() == 1
-                        && let Some(path) = rows[0].path.clone()
-                    {
-                        this.open_path(path, Some(rows[0].position), window, cx);
-                    } else {
-                        this.show_language_results(
-                            command.label(),
-                            rows,
-                            Some(snapshot),
-                            window,
-                            cx,
-                        );
-                    }
+                    this.show_language_results(command.label(), rows, Some(snapshot), window, cx);
                 })
             });
         })

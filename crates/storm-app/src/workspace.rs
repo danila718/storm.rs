@@ -1,6 +1,7 @@
 mod documents;
 mod git;
 mod language;
+mod navigation;
 mod project_tree;
 mod project_ui;
 pub(crate) use project_tree::file_icon;
@@ -58,6 +59,7 @@ pub struct Workspace {
     lsp: Option<storm_lsp::Hub>,
     language_poll: Option<Task<()>>,
     language_generation: u64,
+    navigation: navigation::Navigation,
     workspace_undo: Option<storm_lsp::EditPlan>,
     generation: u64,
     trusted: bool,
@@ -130,6 +132,7 @@ impl Workspace {
             lsp: None,
             language_poll: None,
             language_generation: 0,
+            navigation: Default::default(),
             workspace_undo: None,
             generation: 0,
             trusted: false,
@@ -179,12 +182,11 @@ impl Workspace {
             return;
         }
         match command {
-            CommandId::GoToDefinition => {
-                self.language_command(command, window, cx);
-                return;
-            }
-            CommandId::FindReferences => {
-                self.language_command(command, window, cx);
+            CommandId::GoToDefinition
+            | CommandId::FindReferences
+            | CommandId::NavigateBack
+            | CommandId::NavigateForward => {
+                self.navigation_command(command, window, cx);
                 return;
             }
             CommandId::SignatureHelp => {
@@ -848,6 +850,26 @@ impl Render for Workspace {
                     .bg(cx.theme().title_bar)
                     .border_b_1()
                     .border_color(cx.theme().border)
+                    .child(
+                        Self::command_button("navigate-back", "", CommandId::NavigateBack)
+                            .icon(IconName::ArrowLeft)
+                            .accessibility_label("Navigate back")
+                            .tooltip(format!(
+                                "Navigate back · {}",
+                                self.settings.shortcut(CommandId::NavigateBack)
+                            ))
+                            .disabled(!self.navigation.can_back()),
+                    )
+                    .child(
+                        Self::command_button("navigate-forward", "", CommandId::NavigateForward)
+                            .icon(IconName::ArrowRight)
+                            .accessibility_label("Navigate forward")
+                            .tooltip(format!(
+                                "Navigate forward · {}",
+                                self.settings.shortcut(CommandId::NavigateForward)
+                            ))
+                            .disabled(!self.navigation.can_forward()),
+                    )
                     .child(
                         Self::command_button(
                             "open-project",

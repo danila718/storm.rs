@@ -17,7 +17,9 @@ assets::icon_assets!(
         Container,
         Database,
         Package,
-        X
+        X,
+        ArrowLeft,
+        ArrowRight
     ]
 );
 

@@ -8,6 +8,8 @@ actions!(
     [
         GoToDefinition,
         FindReferences,
+        NavigateBack,
+        NavigateForward,
         SignatureHelp,
         DocumentSymbols,
         WorkspaceSymbols,
@@ -51,6 +53,8 @@ pub fn action(command: CommandId) -> Box<dyn Action> {
     match command {
         CommandId::GoToDefinition => Box::new(GoToDefinition),
         CommandId::FindReferences => Box::new(FindReferences),
+        CommandId::NavigateBack => Box::new(NavigateBack),
+        CommandId::NavigateForward => Box::new(NavigateForward),
         CommandId::SignatureHelp => Box::new(SignatureHelp),
         CommandId::DocumentSymbols => Box::new(DocumentSymbols),
         CommandId::WorkspaceSymbols => Box::new(WorkspaceSymbols),
@@ -117,6 +121,8 @@ pub fn bind(settings: &Settings, cx: &mut App) -> Result<()> {
                         | CommandId::Complete
                         | CommandId::GoToDefinition
                         | CommandId::FindReferences
+                        | CommandId::NavigateBack
+                        | CommandId::NavigateForward
                         | CommandId::RenameSymbol
                 ) {
                     Some(std::rc::Rc::new(KeyBindingContextPredicate::parse(
@@ -139,6 +145,8 @@ pub fn bind(settings: &Settings, cx: &mut App) -> Result<()> {
         CommandId::ReplaceInFile,
         CommandId::GoToDefinition,
         CommandId::FindReferences,
+        CommandId::NavigateBack,
+        CommandId::NavigateForward,
         CommandId::SignatureHelp,
         CommandId::DocumentSymbols,
         CommandId::WorkspaceSymbols,
@@ -187,6 +195,8 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
     }
     handle!(GoToDefinition, GoToDefinition);
     handle!(FindReferences, FindReferences);
+    handle!(NavigateBack, NavigateBack);
+    handle!(NavigateForward, NavigateForward);
     handle!(SignatureHelp, SignatureHelp);
     handle!(DocumentSymbols, DocumentSymbols);
     handle!(WorkspaceSymbols, WorkspaceSymbols);
@@ -239,6 +249,8 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
             items: vec![
                 MenuItem::action("Go to definition", GoToDefinition),
                 MenuItem::action("Find references", FindReferences),
+                MenuItem::action("Navigate back", NavigateBack),
+                MenuItem::action("Navigate forward", NavigateForward),
                 MenuItem::action("Show signature help", SignatureHelp),
                 MenuItem::action("Document symbols", DocumentSymbols),
                 MenuItem::action("Workspace symbols", WorkspaceSymbols),

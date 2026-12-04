@@ -14,9 +14,11 @@ use std::{
 use storm_core::{DocumentId, DocumentSnapshot, DocumentVersion};
 
 mod languages;
+mod navigation;
 mod theme;
 use languages::language_for_path;
 pub use languages::register_languages;
+pub use navigation::{Navigate, NavigationSymbol, php_navigation_symbols};
 pub use theme::apply_color_scheme;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -30,6 +32,7 @@ pub struct Document {
     saved: Arc<str>,
     cached_snapshot: std::cell::RefCell<(u64, Arc<str>)>,
     _subscription: Subscription,
+    navigation: navigation::Navigation,
 }
 impl EventEmitter<Changed> for Document {}
 impl EventEmitter<Focused> for Document {}
@@ -47,13 +50,15 @@ impl Document {
         let subscription = cx.subscribe(&buffer, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.version.fetch_add(1, Ordering::SeqCst);
+                this.refresh_navigation(cx);
                 cx.emit(Changed);
                 cx.notify();
             } else if matches!(event, InputEvent::Focus) {
                 cx.emit(Focused);
             }
         });
-        Self {
+        let navigation = navigation::Navigation::new(&buffer, cx);
+        let mut document = Self {
             buffer,
             id: DocumentId(NEXT_ID.fetch_add(1, Ordering::Relaxed)),
             path,
@@ -61,7 +66,10 @@ impl Document {
             saved: text.clone(),
             cached_snapshot: std::cell::RefCell::new((1, text)),
             _subscription: subscription,
-        }
+            navigation,
+        };
+        document.refresh_navigation(cx);
+        document
     }
     pub fn snapshot(&self, cx: &App) -> DocumentSnapshot {
         let version = self.version.load(Ordering::SeqCst);
@@ -111,6 +119,7 @@ impl Document {
             state.lsp_mut().hover_provider = None;
             state.set_highlighter(language, cx);
         });
+        self.refresh_navigation(cx);
         cx.emit(Changed);
         cx.notify();
     }
@@ -157,12 +166,37 @@ impl Render for Document {
         if let Some(color) = style.editor_active_line_number {
             gutter = gutter.with_active_line_number_color(color);
         }
-        Editor::new(&self.buffer)
+        let editor = Editor::new(&self.buffer)
             .bordered(false)
             .size_full()
             .font_family("Menlo")
             .text_color(style.editor_foreground.unwrap_or(cx.theme().foreground))
-            .gutter_style(gutter)
+            .gutter_style(gutter);
+        div()
+            .id("document-navigation")
+            .relative()
+            .size_full()
+            .capture_any_mouse_down(cx.listener(Self::navigation_click))
+            .on_mouse_move(cx.listener(|doc, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button.is_none() {
+                    doc.navigation_hover(event.position, event.modifiers, cx);
+                } else {
+                    doc.clear_navigation_hover(cx);
+                }
+            }))
+            .on_modifiers_changed(
+                cx.listener(|doc, event: &ModifiersChangedEvent, window, cx| {
+                    doc.navigation_hover(window.mouse_position(), event.modifiers, cx);
+                }),
+            )
+            .on_hover(cx.listener(|doc, hovered, _, cx| {
+                if !hovered {
+                    doc.clear_navigation_hover(cx);
+                }
+            }))
+            .on_scroll(cx.listener(|doc, _, _, cx| doc.clear_navigation_hover(cx)))
+            .child(editor)
+            .child(self.navigation_cursor())
     }
 }
 

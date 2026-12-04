@@ -24,6 +24,8 @@ pub enum CommandId {
     StopLanguageServers,
     GoToDefinition,
     FindReferences,
+    NavigateBack,
+    NavigateForward,
     SignatureHelp,
     DocumentSymbols,
     WorkspaceSymbols,
@@ -63,10 +65,12 @@ pub enum CommandId {
 }
 
 impl CommandId {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 40] = [
         Self::StopLanguageServers,
         Self::GoToDefinition,
         Self::FindReferences,
+        Self::NavigateBack,
+        Self::NavigateForward,
         Self::SignatureHelp,
         Self::DocumentSymbols,
         Self::WorkspaceSymbols,
@@ -108,6 +112,8 @@ impl CommandId {
         match self {
             Self::GoToDefinition => "Go to definition",
             Self::FindReferences => "Find references",
+            Self::NavigateBack => "Navigate back",
+            Self::NavigateForward => "Navigate forward",
             Self::SignatureHelp => "Show signature help",
             Self::DocumentSymbols => "Document symbols",
             Self::WorkspaceSymbols => "Workspace symbols",
@@ -152,6 +158,8 @@ impl CommandId {
         match self {
             Self::GoToDefinition => "f12",
             Self::FindReferences => "shift-f12",
+            Self::NavigateBack => "cmd-alt-left",
+            Self::NavigateForward => "cmd-alt-right",
             Self::SignatureHelp => "cmd-shift-space",
             Self::DocumentSymbols => "cmd-shift-.",
             Self::WorkspaceSymbols => "cmd-t",
