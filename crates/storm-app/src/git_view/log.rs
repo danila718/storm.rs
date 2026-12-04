@@ -7,73 +7,7 @@ use std::sync::Arc;
 mod graph;
 
 impl GitView {
-    pub(super) fn render_changes(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let disabled = self.pending || self.repository.is_none();
-        div()
-            .size_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "{} · {} changes",
-                        self.report.branch,
-                        self.report.changes.len()
-                    )),
-            )
-            .child(
-                div()
-                    .id("working-changes")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.change_list(cx)),
-            )
-            .child(
-                div()
-                    .p_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .text_xs()
-                            .mb_1()
-                            .child("Commit message · staged files"),
-                    )
-                    .child(
-                        Textarea::new(&self.commit)
-                            .h(px(90.))
-                            .w_full()
-                            .text_size(px(12.)),
-                    )
-                    .child(
-                        Button::new("git-commit")
-                            .small()
-                            .w_full()
-                            .label("Commit staged")
-                            .disabled(
-                                disabled
-                                    || (!self.report.changes.iter().any(|c| c.staged())
-                                        && !self.report.state.contains("merge"))
-                                    || self.report.changes.iter().any(|c| c.conflicted()),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.run(
-                                    Operation::Commit(this.commit.read(cx).value().to_string()),
-                                    cx,
-                                )
-                            })),
-                    ),
-            )
-            .child(self.outcome_view(cx))
-            .into_any_element()
-    }
-    fn outcome_view(&self, cx: &App) -> AnyElement {
+    pub(super) fn outcome_view(&self, cx: &App) -> AnyElement {
         div()
             .id("git-outcome")
             .max_h(px(64.))

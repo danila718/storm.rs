@@ -1,6 +1,9 @@
 mod branch_menu;
+mod changes;
 mod log;
 mod preview;
+#[cfg(test)]
+mod tests;
 
 use gpui_kit::{
     assets::IconName,
@@ -59,6 +62,7 @@ pub struct GitView {
     log_search: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
     split: bool,
+    untracked_expanded: bool,
 }
 impl EventEmitter<GitEvent> for GitView {}
 impl GitView {
@@ -121,6 +125,7 @@ impl GitView {
             log_search,
             _subscriptions: subscriptions,
             split: false,
+            untracked_expanded: false,
         };
         this.refresh(window, cx);
         this
@@ -158,16 +163,14 @@ impl GitView {
                 .as_ref()
                 .map(|id| repository.commit_details(id))
                 .transpose()?;
-            let selected = selected.filter(|s| match s {
-                Selection::File(path, area) => report.changes.iter().any(|c| {
-                    &c.path == path
-                        && if *area == Area::Index {
-                            c.staged()
-                        } else {
-                            c.unstaged()
-                        }
-                }),
-                Selection::CommitFile(_, _) => true,
+            // Keep the file open when a checkbox moves its changes between areas.
+            let selected = selected.and_then(|selected| match selected {
+                Selection::File(path, area) => report
+                    .changes
+                    .iter()
+                    .find(|change| change.path == path)
+                    .map(|change| Selection::File(path, changes::preview_area(change, Some(area)))),
+                selected @ Selection::CommitFile(_, _) => Some(selected),
             });
             let mut patch = None;
             let preview = match &selected {
@@ -436,6 +439,25 @@ impl GitView {
                 })),
         );
         if let Some((change, area)) = selected_change {
+            if change.staged() && change.unstaged() {
+                for (id, label, target) in [
+                    ("git-working-diff", "Working changes", Area::Worktree),
+                    ("git-selected-diff", "Selected changes", Area::Index),
+                ] {
+                    let path = change.path.clone();
+                    toolbar = toolbar.child(
+                        Button::new(id)
+                            .ghost()
+                            .small()
+                            .label(label)
+                            .selected(area == target)
+                            .disabled(self.pending)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.select(Selection::File(path.clone(), target), window, cx);
+                            })),
+                    );
+                }
+            }
             let open = self.report.root.join(&change.path);
             let stage = change.clone();
             toolbar = toolbar
@@ -553,81 +575,6 @@ impl GitView {
                 cx.listener(|_, _, _, cx| cx.emit(GitEvent::FocusPreview)),
             )
             .into_any_element()
-    }
-    fn change_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div().flex().flex_col().gap_1();
-        for (title, area, conflicts) in [
-            ("Conflicts", Area::Worktree, true),
-            ("Unstaged", Area::Worktree, false),
-            ("Staged", Area::Index, false),
-        ] {
-            let changes: Vec<_> = self
-                .report
-                .changes
-                .iter()
-                .filter(|c| {
-                    c.conflicted() == conflicts
-                        && if area == Area::Index {
-                            c.staged()
-                        } else {
-                            c.unstaged()
-                        }
-                })
-                .collect();
-            if changes.is_empty() {
-                continue;
-            }
-            list = list.child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("{title} ({})", changes.len())),
-            );
-            for change in changes {
-                let selected = Selection::File(change.path.clone(), area);
-                let active = self.selected.as_ref() == Some(&selected);
-                let (icon, _) = crate::workspace::file_icon(&change.path, cx.theme().is_dark());
-                let color = status_color(change, cx.theme().is_dark());
-                let label = format!(
-                    "{title} · {}{} {}",
-                    change.index,
-                    change.worktree,
-                    change.path.display()
-                );
-                list = list.child(
-                    Button::new(SharedString::from(format!(
-                        "{title}:{}",
-                        change.path.display()
-                    )))
-                    .ghost()
-                    .small()
-                    .w_full()
-                    .selected(active)
-                    .justify_start()
-                    .icon(Icon::new(icon).size_4().text_color(rgb(color)))
-                    .accessibility_label(label.clone())
-                    .tooltip(label)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(color))
-                            .child(change.path.display().to_string()),
-                    )
-                    .disabled(self.pending)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select(selected.clone(), window, cx)
-                    })),
-                );
-            }
-        }
-        if self.report.changes.is_empty() {
-            list = list.child(div().p_3().text_sm().child("Working tree clean"));
-        }
-        list.into_any_element()
     }
 }
 // Status colors follow the same contrast levels as the project tree in both themes.

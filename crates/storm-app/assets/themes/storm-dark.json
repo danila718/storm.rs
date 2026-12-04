@@ -4,6 +4,10 @@
   "colors": {
     "background": "#242424",
     "foreground": "#e6e6e6",
+    "primary.background": "#d6d6d6",
+    "primary.foreground": "#202020",
+    "primary.hover.background": "#e6e6e6",
+    "primary.active.background": "#bfbfbf",
     "border": "#3b3b3b",
     "input.border": "#484848",
     "muted.background": "#303030",

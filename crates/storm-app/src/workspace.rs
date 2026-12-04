@@ -646,11 +646,12 @@ impl ProjectWorkspace {
                         CommandId::RestartTerminal,
                     ))
                     .child(div().flex_1())
-                    .child(Self::command_button(
-                        "hide-bottom",
-                        "Hide panel",
-                        CommandId::ToggleBottomPanel,
-                    )),
+                    .child(
+                        Self::command_button("hide-bottom", "", CommandId::ToggleBottomPanel)
+                            .icon(IconName::Minus)
+                            .accessibility_label("Hide panel")
+                            .tooltip("Hide panel"),
+                    ),
             )
             .child(div().flex_1().min_h_0().child(content))
     }
