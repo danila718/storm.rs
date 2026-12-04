@@ -133,6 +133,10 @@ impl Profile {
                 root,
                 Command::new(&tools.rust_analyzer),
                 json!({
+                    // Analyze on demand instead of warming every crate when a project opens.
+                    "cachePriming": {"enable": false},
+                    "lru": {"capacity": 64},
+                    "numThreads": 4,
                     "cargo": {"buildScripts": {"enable": true}},
                     "procMacro": {"enable": true},
                     "checkOnSave": true,

@@ -61,3 +61,10 @@ CI дополнен установкой rust-analyzer, реальным Rust-т
 - [x] Версия исправлений панелей/Git — 0.1.1 во всех восьми crates и Cargo.lock. Монотонный `workspace.metadata.storm.build = 3` заменяет константу CFBundleVersion = 2 в обоих упаковщиках.
 - [x] Общий helper читает Cargo metadata и сверяет бинарник `--version` перед упаковкой. Отказ для старого release 0.1.0 проверен до пересборки. Повторная сборка тех же исходников для тестирования не создаёт новую версию.
 - [x] Release, `.local/Storm.app`, `.local/dist/Storm.app` и `Storm-0.1.1-arm64.dmg` собраны; версии Info.plist 0.1.1 / 3 проверены. Упаковщик проверил ad-hoc подпись, SHA-256 ресурсов LSP и целостность DMG; checksum сохранён рядом с образом. Native проверка нового релиза описана в плане этапа 6.
+
+## Память Rust-профиля — 0.3.5 / build 10
+
+- [x] По замеру `vmmap -summary` установленного Storm 0.3.3: сам процесс около 257 MiB, дочерний rust-analyzer — 2.8 GiB с пиком 4.4 GiB. Основной расход связан с анализатором, включая вытесненную память.
+- [x] Убрано предварительное прогревание кешей, ёмкость LRU синтаксических деревьев уменьшена до 64, число рабочих потоков ограничено четырьмя. Build scripts, proc macros и check-on-save сохранены; конфиги пользователя и проекта не изменяются.
+- [x] Сравнение двух последовательных изолированных LSP-запусков rust-analyzer 1.100.1 на корне Storm, с открытым `storm-lsp/src/hub.rs` и запросом definition. Через 60 секунд: 2.8 → 1.7 GiB physical footprint, пик 4.4 → 3.0 GiB. Definition разрешился примерно за 5.9 секунды в обоих запусках. Это один стартовый замер, не лимит памяти и не оценка долгой сессии.
+- [x] Реальный Rust integration test прошёл с новыми настройками: definition/hover/references/completion, двухфайловое unsaved rename, cargo check diagnostics, stop/restart. `cargo clippy --locked --workspace --all-targets -- -D warnings` и форматирование пройдены.
