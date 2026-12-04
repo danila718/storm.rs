@@ -4,6 +4,7 @@ use component::{
     Disableable, Icon, StyledExt,
     dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter},
     input::{Input, InputState},
+    tab::{Tab, TabBar},
     tooltip::Tooltip,
 };
 use gpui_kit::{assets::IconName, prelude::FluentBuilder};
@@ -648,15 +649,9 @@ impl Workspace {
             .map(|tab| {
                 let document = tab.document.clone();
                 let doc = document.read(cx);
-                let label = format!(
-                    "{}{}",
-                    doc.path.file_name().unwrap_or_default().to_string_lossy(),
-                    if doc.dirty(cx) || tab.missing {
-                        " ●"
-                    } else {
-                        ""
-                    }
-                );
+                let label = doc.path.file_name().unwrap_or_default().to_string_lossy();
+                let dirty = doc.dirty(cx) || tab.missing;
+                let accessible_label = format!("{label}{}", if dirty { " ●" } else { "" });
                 let selected = !preview_active && self.active[group].as_ref() == Some(&document);
                 let (icon, color) = file_icon(&doc.path, cx.theme().is_dark());
                 let close_label = format!(
@@ -664,42 +659,42 @@ impl Workspace {
                     doc.path.file_name().unwrap_or_default().to_string_lossy()
                 );
                 let close_document = document.clone();
-                // Sibling buttons keep closing an inactive tab independent of activation.
-                div()
-                    .id(("file-tab", document.entity_id()))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .h_8()
-                    .pr_1()
-                    .border_b_2()
-                    .border_color(if selected {
-                        cx.theme().primary
-                    } else {
-                        transparent_black()
-                    })
-                    .when(selected, |tab| tab.bg(cx.theme().tab_active))
+                let path = doc.path.display().to_string();
+                Tab::new()
+                    .aria_label(accessible_label)
+                    .selected(selected)
                     .child(
-                        Button::new(("tab", document.entity_id()))
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(icon).size_4().text_color(rgb(color)))
-                            .label(label)
-                            .selected(selected)
-                            .tooltip(doc.path.display().to_string())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.activate(document.clone(), None, window, cx)
-                            })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                Icon::new(icon)
+                                    .size_4()
+                                    .flex_shrink_0()
+                                    .text_color(rgb(color)),
+                            )
+                            .child(div().truncate().child(label.into_owned()))
+                            .when(dirty, |row| row.child(div().flex_shrink_0().child("●"))),
                     )
-                    .child(
+                    .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.activate(document.clone(), None, window, cx)
+                    }))
+                    .suffix(
                         Button::new(("close-tab", close_document.entity_id()))
                             .ghost()
                             .xsmall()
+                            .mr_2()
                             .icon(IconName::X)
+                            .text_color(cx.theme().muted_foreground)
                             .accessibility_label(close_label.clone())
                             .tooltip(close_label)
                             .disabled(self.saving || self.restoring || self.closing)
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                // Closing a background tab must not activate it.
+                                cx.stop_propagation();
                                 this.close_document(close_document.clone(), window, cx);
                             })),
                     )
@@ -710,44 +705,34 @@ impl Workspace {
             && let Some(git) = &self.git
         {
             let (title, icon, color) = git.read(cx).preview_tab(cx.theme().is_dark());
+            let tooltip = title.clone();
             tabs.push(
-                div()
-                    .id("git-preview-tab")
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .h_8()
-                    .pr_1()
-                    .border_b_2()
-                    .border_color(if preview_active {
-                        cx.theme().primary
-                    } else {
-                        transparent_black()
-                    })
-                    .when(preview_active, |tab| tab.bg(cx.theme().tab_active))
+                Tab::new()
+                    .aria_label(title.clone())
+                    .selected(preview_active)
                     .child(
-                        Button::new("activate-git-preview")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(icon).size_4().text_color(rgb(color)))
-                            .accessibility_label(title.clone())
-                            .tooltip(title.clone())
-                            .child(div().text_color(rgb(color)).child(title))
-                            .selected(preview_active)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.show_git_preview(window, cx)
-                                }),
-                            ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .text_color(rgb(color))
+                            .child(Icon::new(icon).size_4().flex_shrink_0())
+                            .child(div().truncate().child(title)),
                     )
-                    .child(
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.show_git_preview(window, cx)))
+                    .suffix(
                         Button::new("close-git-preview")
                             .ghost()
                             .xsmall()
+                            .mr_2()
                             .icon(IconName::X)
+                            .text_color(cx.theme().muted_foreground)
                             .accessibility_label("Close Git diff")
                             .tooltip("Close Git diff")
                             .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.close_git_preview(window, cx)
                             })),
                     ),
@@ -800,15 +785,9 @@ impl Workspace {
             .flex_col()
             .bg(cx.theme().background)
             .child(
-                div()
-                    .id(("tabs", group))
-                    .h_9()
-                    .flex()
-                    .items_center()
-                    .overflow_x_scroll()
-                    .bg(cx.theme().tab_bar)
-                    .border_b_1()
-                    .border_color(cx.theme().border)
+                TabBar::new(("tabs", group))
+                    .flex_none()
+                    .max_width(px(280.))
                     .children(tabs),
             )
             .when(!preview_active, |pane| {
