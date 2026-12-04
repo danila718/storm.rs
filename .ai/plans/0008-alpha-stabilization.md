@@ -1,6 +1,6 @@
 # Этап 7: Rust и стабилизация локальной alpha
 
-Статус: в работе. Дата: 2026-12-04. Решение: [ADR-0009](../adr/0009-rust-profile-and-alpha-runtime.md).
+Статус: завершён. Дата: 2026-12-04. Решение: [ADR-0009](../adr/0009-rust-profile-and-alpha-runtime.md).
 
 ## Результат
 
@@ -15,13 +15,25 @@
 - [x] Завершение групп LSP, обнаружение падения с живыми потомками, освобождение запросов и restart.
 - [x] Сценарий реального Rust-сервера на отдельном Cargo fixture без внешних dependencies.
 - [x] Скрипт `.app` без путей checkout и локальная ad-hoc подпись.
-- [ ] Повторные проверки PHP/Laravel, редактора, recovery, терминала и Git.
-- [ ] Нативный smoke-тест alpha и сборка release.
-- [ ] Обновление README, CI, ограничений и результатов проверок.
+- [x] Повторные проверки PHP/Laravel, редактора, recovery, терминала и Git.
+- [x] Нативный smoke-тест alpha и сборка release.
+- [x] Обновление README, CI, ограничений и результатов проверок.
 
 ## Проверки и результаты
 
-Будут заполнены после завершения проверок. Используются изолированные данные `.local/alpha-*`; пользовательский Storm.app не останавливается.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `scripts/check_boundaries.py` — пройдены, границы 8 crates сохранены.
+- `cargo test --locked --workspace`: 55 успешных тестов, 5 внешних сценариев штатно ignored. macOS watcher/PTY и проверки процессов запускались вне sandbox.
+- Отдельный прогон всех 4 ignored LSP-сценариев: Phpactor, совместный PHP/Laravel, PHP-навигация с несохранёнными буферами и Rust — пройден. Phpactor index fixture построен заранее в изолированном cache. LazyGit PTY smoke — пройден отдельно. Итого 60 автоматических тестов.
+- Rust 1.100.1 / rust-analyzer 1.100.1; PHP 8.5.13, Phpactor 2026.11.22.0, Laravel LSP v0.0.32. Реальный Rust-тест проверяет UTF-16, definition/hover/references/completion, двухфайловое unsaved rename, cargo check diagnostics после save, stop/restart. При старте ждёт фактических результатов индексации.
+- Транспортный тест моделирует stop/drop и crash сервера, чей потомок держит stdout: запрос освобождается, потомок завершён, новый сервер работает. Сохранились проверки stale responses и отказа одного из двух серверов.
+- Debug и release `.app` собраны; `codesign --verify --deep --strict` пройден. `--check-tools` из bundle с PATH `/usr/bin:/bin` обнаружил Git, PHP, Rust, Cargo и rust-analyzer. CLI-тест отдельно проверяет Cargo bin и explicit PHP path с минимальным PATH.
+- Нативный UI: отдельный `StormAlpha.app` на release-бинарнике, отдельные настройки и минимальный PATH. Rust completion popup; Cmd-click call → declaration → usages; rename preview двух файлов, Apply и общая Undo — проверены.
+- Нагрузка редактора: PHP-файл 100 000 строк с Unicode (3 488 861 байт), переход к концу, вставка, undo; строка 204 000 Unicode-символов (396 000 байт) — открытие и отображение. UI оставался доступен; каждый проверочный пакет действий с получением снимка завершался менее чем за 10 секунд. Это smoke-критерий, не измерение p95 ввода. Проверки PTY покрывают интенсивный вывод, scrollback 5000 строк, resize, Ctrl+C, zsh/Vim, независимые сессии и остановку jobs.
+- Recovery: закрытие с несохранённым большим файлом, перезапуск release, восстановление четырёх вкладок, курсора и точного текста `// alpha recovery 😀`; shell и LSP требуют доверия заново. Автотесты дополнительно проверяют атомарность, CRLF/Unicode, конфликты внешних правок, приватность и изоляцию сессий.
+- Пробный Laravel-цикл на отдельной копии fixture: F12 из view() в Blade, добавление маршрута, Save, `php artisan route:list --path=alpha` в терминале, Changes → diff в редакторе → stage hunk → commit → push в локальный bare remote. Проверочный коммит `25bd64a` появился на origin/master, рабочее дерево чистое.
+- После выхода из проверочной IDE её LSP и foreground sleep завершились. Пользовательская `.local/Storm.app` в процессе проверки не закрывалась.
+
+CI дополнен установкой rust-analyzer, реальным Rust-тестом и упаковкой debug `.app`. Команды выполнены локально; результат удалённого CI после push отдельно не проверялся.
 
 ## Границы проверки
 

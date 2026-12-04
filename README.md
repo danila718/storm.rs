@@ -1,6 +1,6 @@
 # storm.rs
 
-Нативная IDE на Rust с GPUI и GPUI Kit. Реализованы первые шесть этапов для macOS: проект и редактор с восстановлением документов, языковые сервисы PHP/Laravel, PTY-терминал и Git GUI в одном окне.
+Нативная IDE на Rust с GPUI и GPUI Kit. Локальная developer alpha для macOS: проект и редактор с восстановлением документов, PHP/Laravel и Rust LSP, PTY-терминал и Git GUI в одном окне. Все семь этапов MVP реализованы; результаты и ограничения — в [плане этапа 7](.ai/plans/0008-alpha-stabilization.md).
 
 ## Репозиторий и коммиты
 
@@ -46,7 +46,35 @@ GPUI Kit 0.12.0 подключает GPUI 0.3.15 и включает `runtime_sh
 
 Откройте проект кнопкой **Open project…** или через Cmd+O, затем файл из дерева или через Cmd+P. Для shell, Git и языкового сервера нажмите **Trust project & start tools**. Открытие и восстановление проекта сами по себе инструменты не запускают.
 
-Следующий этап — Rust LSP и стабилизация alpha (7).
+## Rust
+
+Откройте корень с `Cargo.toml` или `rust-project.json` и нажмите **Trust project & start tools**. IDE выберет rust-analyzer; PHP-серверы включаются только при наличии соответствующего профиля. Открытые файлы другого языка учитываются при перезапуске серверов.
+
+```sh
+rustup component add rust-analyzer rust-src
+```
+
+Компоненты нужны для toolchain выбранного проекта. Доступны completion/hover, диагностика, определения, ссылки, сигнатуры, символы и переименование с предпросмотром нескольких файлов и общей отменой. Cmd+клик на вызове открывает объявление, на объявлении — usages; F12/Shift+F12 работают явно. После переименования изменения остаются в буферах до сохранения. Диагностика типов обновляется через `cargo check` при сохранении; build scripts и proc macros запускаются после доверия проекту.
+
+Путь к серверу: `rust_analyzer_executable` в settings.json, затем `STORM_RUST_ANALYZER`, затем `rust-analyzer` в PATH. [Rust fixture и интеграционный тест](fixtures/rust/README.md).
+
+## Локальная alpha .app
+
+```sh
+python3 scripts/package_macos.py
+```
+
+Release-сборка находится в `.local/dist/Storm.app`; её можно переместить и открыть через Finder. Bundle не содержит checkout-путей или пользовательских настроек. Он имеет локальную ad-hoc подпись; Developer ID и notarization для распространения пока отсутствуют. Для упаковки готового debug-бинарника: `python3 scripts/package_macos.py --profile debug --no-build`.
+
+Git, PHP, Phpactor, Laravel LSP и Rust-инструменты устанавливаются отдельно по необходимости. Node.js для IDE не нужен. LSP/Git/PTY наследуют окружение; IDE дополняет PATH каталогами Cargo, Homebrew и системных утилит. Нестандартные пути задаются в settings.json. Проверка доступности без окна:
+
+```sh
+.local/dist/Storm.app/Contents/MacOS/storm --check-tools
+```
+
+Команда сообщает о найденных инструментах; отсутствие необязательного инструмента не считается ошибкой запуска. Phpactor/Laravel проверяются при старте профиля. Не меняйте settings.json при работающем окне: оно сохраняет своё состояние.
+
+Alpha проверена на Apple Silicon с macOS 15+. Навигация сейчас ограничена открытым корнем проекта: переходы в Rust sysroot и внешние Cargo-зависимости ещё не поддержаны. WorkspaceEdit не создаёт/удаляет/переименовывает файлы; произвольные команды сервера и snippets не исполняются. Для сложных Rust destructuring declarations используйте Shift+F12. Автоформатирование Rust, debugger, другие платформы и длительные нагрузочные испытания — дальнейшая работа.
 
 ## Работа с Git
 
@@ -132,7 +160,7 @@ Rename и поддерживаемые code actions открывают пред�
 
 Скрытие панели и переключение вкладок сохраняют процессы. После выхода остаются экран, история и код завершения. **Close** и **Restart terminal** требуют подтверждения для работающей сессии. Печатный Unicode и IME подключены через нативный обработчик GPUI; F1–F12 и мышь передаются TUI. zsh, Vim и LazyGit проверены на macOS. Запуск shell после перезапуска IDE требует доверия к проекту заново; процессы не восстанавливаются автоматически.
 
-Git: два символа перед путём обозначают index/worktree. При наличии рабочих изменений показывается рабочий diff, иначе staged diff. Панель пока только читает репозиторий; Git-команды можно выполнять в терминале.
+Git: два символа перед путём обозначают index/worktree. Stage/unstage, commit и branch/remote-действия доступны в GUI; дополнительные команды можно выполнять в терминале.
 
 ## Команды
 
@@ -151,7 +179,7 @@ Git: два символа перед путём обозначают index/work
 | Заменить в текущем файле | Cmd+Alt+F |
 | Сохранить все документы | Cmd+Alt+S |
 | Сохранить | Cmd+S |
-| Дополнить PHP | Ctrl+Alt+Space |
+| Дополнить код | Ctrl+Alt+Space |
 | Доверить проекту запуск инструментов / перезапустить языковые серверы | Cmd+Alt+R |
 | Обновить Git | Cmd+Alt+G |
 | Новая сессия терминала | Cmd+Shift+T |
@@ -215,7 +243,7 @@ python3 scripts/dev_app.py
 open .local/Storm.app
 ```
 
-Этот вспомогательный bundle хранится в игнорируемой `.local/`, использует отдельные настройки `.local/dev-data/`, подключает локальный PHAR и Homebrew PHP 8.5 при их наличии и обновляется повторным запуском скрипта после сборки. Перед обновлением bundle закройте его окно. Подписание, notarization и упаковка для распространения относятся к этапу стабилизации.
+Этот вспомогательный bundle хранится в игнорируемой `.local/`, использует отдельные настройки `.local/dev-data/`, подключает локальный PHAR и Homebrew PHP 8.5 при их наличии и обновляется повторным запуском скрипта после сборки. Бинарник обновляется атомарно, работающая IDE не закрывается. Для использования новой версии перезапустите её самостоятельно. Переносимая alpha собирается отдельным `package_macos.py`; Developer ID/notarization остаются задачей распространения.
 
 ## Структура
 
@@ -226,9 +254,9 @@ open .local/Storm.app
 | `storm-platform` | Системные каталоги, настройки, ограниченный захват subprocess |
 | `storm-project` | Файловые операции, индекс, поиск, watcher и атомарные сессии |
 | `storm-editor` | Документ и адаптер GPUI Kit Editor |
-| `storm-lsp` | Stdio JSON-RPC, PHP/Laravel, UTF-16, WorkspaceEdit |
+| `storm-lsp` | Stdio JSON-RPC, профили PHP/Laravel/Rust, UTF-16, WorkspaceEdit |
 | `storm-terminal` | PTY, оболочка, alacritty_terminal, ограниченные очереди |
-| `storm-git` | Read-only status/diff через системный Git |
+| `storm-git` | Status/diff, индекс, коммиты, история, ветки и remotes через системный Git |
 
 GPUI-представления терминала/Git и мост CompletionProvider находятся в `storm-app`; сервисы от GUI не зависят.
 
@@ -263,7 +291,7 @@ cargo test --locked -p storm-terminal lazygit_uses -- --ignored
 
 Отдельная [проверка PHP-навигации](fixtures/navigation/README.md) проверяет одноимённые методы разных классов, Unicode и переходы после несохранённого переименования в двух файлах.
 
-Обычный CI не требует установленного Phpactor, Laravel LSP или LazyGit. Workflow запускается на push и pull request; результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
+CI устанавливает rust-analyzer/rust-src, проверяет настоящий Rust-профиль и упаковку `.app`; Phpactor, Laravel LSP и LazyGit в CI не требуются. Workflow запускается на push и pull request; результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
 
 ## План и решения
 
@@ -280,3 +308,6 @@ cargo test --locked -p storm-terminal lazygit_uses -- --ignored
 
 - [ADR-0005: PHP и Laravel](.ai/adr/0005-language-services.md).
 - [Результаты пятого этапа](.ai/plans/0006-php-laravel.md).
+
+- [ADR-0009: Rust-профиль и окружение alpha](.ai/adr/0009-rust-profile-and-alpha-runtime.md).
+- [Результаты седьмого этапа](.ai/plans/0008-alpha-stabilization.md).
