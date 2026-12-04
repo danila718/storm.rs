@@ -149,7 +149,7 @@ impl Repository {
     pub fn commit_diff(&self, id: &str) -> Result<String> {
         self.commit_file_diff(id, None)
     }
-    /// Merge commits are compared against their first parent, like the file list.
+    /// Full-context preview. Merge commits compare against their first parent.
     pub fn commit_file_diff(&self, id: &str, file: Option<&CommitFile>) -> Result<String> {
         validate_id(id)?;
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -162,6 +162,7 @@ impl Repository {
                 "--no-textconv",
                 "--color=never",
                 "--find-renames",
+                "--unified=2147483647",
                 parent,
                 id,
                 "--",
@@ -176,6 +177,7 @@ impl Repository {
                 "--no-textconv",
                 "--color=never",
                 "--find-renames",
+                "--unified=2147483647",
                 "--root",
                 id,
                 "--",

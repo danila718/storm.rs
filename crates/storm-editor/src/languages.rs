@@ -69,7 +69,7 @@ pub fn register_languages() {
         ),
     );
 }
-pub(super) fn language_for_path(path: &std::path::Path) -> &'static str {
+pub fn language_for_path(path: &std::path::Path) -> &'static str {
     let name = path
         .file_name()
         .unwrap_or_default()

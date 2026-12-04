@@ -1,5 +1,6 @@
 mod branch_menu;
 mod log;
+mod preview;
 
 use gpui_kit::{
     assets::IconName,
@@ -160,8 +161,8 @@ impl GitView {
                         report.changes.iter().find(|c| &c.path == path).unwrap(),
                         *area,
                     )
-                    .map(|p| {
-                        let text = p.text();
+                    .and_then(|p| {
+                        let text = repository.preview_patch(&p.change, p.area);
                         patch = Some(p);
                         text
                     }),
@@ -169,6 +170,26 @@ impl GitView {
                     repository.commit_file_diff(id, Some(file))
                 }
                 None => Ok(String::new()),
+            };
+            let preview_text = preview
+                .as_ref()
+                .map(String::as_str)
+                .unwrap_or("")
+                .to_owned();
+            // Full-context patches can be large; parse them off the UI thread too.
+            let (files, error) = match preview {
+                Ok(text) if text.is_empty() => (Vec::new(), String::new()),
+                Ok(text) => match preview::parse(&text) {
+                    Ok(files) => (files, String::new()),
+                    Err(e) => (
+                        Vec::new(),
+                        format!("Cannot render diff: {e}. Whole-file actions remain available."),
+                    ),
+                },
+                Err(e) => (
+                    Vec::new(),
+                    format!("Cannot read diff: {e:#}. Whole-file actions remain available."),
+                ),
             };
             Ok::<_, anyhow::Error>((
                 repository,
@@ -179,37 +200,61 @@ impl GitView {
                 details,
                 selected,
                 patch,
-                preview,
+                preview_text,
+                files,
+                error,
             ))
         });
-        cx.spawn_in(window,async move |owner,cx| {
-            let result=work.await;
-            let _=cx.update(|window,cx| owner.update(cx,|this,cx| {
-                this.reading=false;
-                if revision!=this.revision { this.refresh(window,cx); return; }
-                match result {
-                    Ok((repository,report,history,filter,selected_commit,details,selected,patch,preview)) => {
-                        this.filter=filter; this.selected_commit=selected_commit; this.details=details;
-                        this.repository=Some(repository);this.report=report;this.history=history;this.displayed=selected.clone();this.selected=selected;
-                        let preview_text=preview.as_ref().map(String::as_str).unwrap_or("").to_owned();
-                        let (files,error)=match preview {
-                            Ok(text) if text.is_empty() => (Vec::new(),String::new()),
-                            Ok(text) => match DiffFile::parse(&text) { Ok(files)=>(files,String::new()),Err(e)=>(Vec::new(),format!("Cannot render diff: {e}. Whole-file actions remain available.")) },
-                            Err(e)=>(Vec::new(),format!("Cannot read diff: {e:#}. Whole-file actions remain available.")),
-                        };
-                        // Avoid resetting scroll position on unchanged periodic refreshes.
-                        if this.preview_text != preview_text || !error.is_empty() {
-                            this.diff.update(cx, |state,cx| state.set_files(files,cx));
-                            this.preview_text = preview_text;
-                        }
-                        this.patch=patch; this.preview_error=error;
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = work.await;
+            let _ = cx.update(|window, cx| {
+                owner.update(cx, |this, cx| {
+                    this.reading = false;
+                    if revision != this.revision {
+                        this.refresh(window, cx);
+                        return;
                     }
-                    Err(e) => { this.preview_error=format!("{e:#}"); this.repository=None; }
-                }
-                cx.emit(GitEvent::Updated);
-                cx.notify();
-            }));
-        }).detach();
+                    match result {
+                        Ok((
+                            repository,
+                            report,
+                            history,
+                            filter,
+                            selected_commit,
+                            details,
+                            selected,
+                            patch,
+                            preview_text,
+                            files,
+                            error,
+                        )) => {
+                            this.filter = filter;
+                            this.selected_commit = selected_commit;
+                            this.details = details;
+                            this.repository = Some(repository);
+                            this.report = report;
+                            this.history = history;
+                            this.displayed = selected.clone();
+                            this.selected = selected;
+                            // Avoid resetting scroll position on unchanged periodic refreshes.
+                            if this.preview_text != preview_text || !error.is_empty() {
+                                this.diff.update(cx, |state, cx| state.set_files(files, cx));
+                                this.preview_text = preview_text;
+                            }
+                            this.patch = patch;
+                            this.preview_error = error;
+                        }
+                        Err(e) => {
+                            this.preview_error = format!("{e:#}");
+                            this.repository = None;
+                        }
+                    }
+                    cx.emit(GitEvent::Updated);
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
     }
     fn select(&mut self, selected: Selection, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending {

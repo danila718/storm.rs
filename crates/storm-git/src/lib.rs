@@ -244,7 +244,20 @@ impl Repository {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         self.read_patch(change, area)
     }
+    /// Full source context for syntax parsing; the viewer folds unchanged lines.
+    /// Partial staging continues to use the independent three-line patch.
+    pub fn preview_patch(&self, change: &Change, area: Area) -> Result<String> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(String::from_utf8_lossy(&self.read_diff(change, area, "--unified=2147483647")?).into())
+    }
     pub(crate) fn read_patch(&self, change: &Change, area: Area) -> Result<Patch> {
+        Ok(Patch::new(
+            change.clone(),
+            area,
+            self.read_diff(change, area, "--unified=3")?,
+        ))
+    }
+    fn read_diff(&self, change: &Change, area: Area, context: &str) -> Result<Vec<u8>> {
         validate_path(&change.path)?;
         let mut args: Vec<OsString> = [
             "diff",
@@ -253,7 +266,7 @@ impl Repository {
             "--color=never",
             "--no-renames",
             "--full-index",
-            "--unified=3",
+            context,
             "--inter-hunk-context=0",
             "--diff-algorithm=myers",
             "--src-prefix=a/",
@@ -287,7 +300,7 @@ impl Repository {
             "Git diff: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        Ok(Patch::new(change.clone(), area, output.stdout))
+        Ok(output.stdout)
     }
     pub fn execute(&self, op: &Operation, stamp: &[u8]) -> Result<String> {
         let _guard = self

@@ -194,6 +194,88 @@ fn command(root: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into()
 }
 #[test]
+fn full_context_previews_keep_index_worktree_and_commit_versions_separate() -> Result<()> {
+    let r = Repo::new()?;
+    r.git(&["config", "core.autocrlf", "false"]);
+    let old = format!(
+        "<?php\r\n{}\r\n// конец",
+        (0..40)
+            .map(|i| format!("echo {i};\r\n"))
+            .collect::<String>()
+    );
+    r.write("code.php", &old);
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "initial"]);
+    let new = old
+        .replace("echo 10;", "echo 110;")
+        .replace("echo 30;", "echo 130;");
+    r.write("code.php", &new);
+    let change = r.change("code.php");
+    let patch = r.repo.patch(&change, Area::Worktree)?;
+    assert_eq!(patch.hunks.len(), 2);
+    assert!(!patch.text().contains("<?php"));
+    let preview = r.repo.preview_patch(&change, Area::Worktree)?;
+    assert_eq!(
+        preview
+            .lines()
+            .filter(|line| line.starts_with("@@ "))
+            .count(),
+        1
+    );
+    assert_eq!(patch_sources(&preview), [old.clone(), new.clone()]);
+
+    r.exec(Operation::Hunk { patch, index: 0 })?;
+    let staged = old.replace("echo 10;", "echo 110;");
+    let change = r.change("code.php");
+    assert_eq!(
+        patch_sources(&r.repo.preview_patch(&change, Area::Index)?),
+        [old.clone(), staged.clone()]
+    );
+    assert_eq!(
+        patch_sources(&r.repo.preview_patch(&change, Area::Worktree)?),
+        [staged.clone(), new.clone()]
+    );
+    r.git(&["commit", "-qm", "first change only"]);
+    let id = r.repo.history()?[0].id.clone();
+    let details = r.repo.commit_details(&id)?;
+    let preview = r.repo.commit_file_diff(&id, Some(&details.files[0]))?;
+    assert_eq!(patch_sources(&preview), [old, staged]);
+    assert_eq!(fs::read_to_string(r.path().join("code.php"))?, new);
+    Ok(())
+}
+
+// Reconstruct each side of a one-file patch, retaining CRLF and missing EOF LF.
+fn patch_sources(patch: &str) -> [String; 2] {
+    let mut sources = [String::new(), String::new()];
+    let mut body = false;
+    let mut previous = ' ';
+    for line in patch.split_inclusive('\n') {
+        if line.starts_with("@@ ") {
+            body = true;
+            continue;
+        }
+        if !body {
+            continue;
+        }
+        if line.starts_with("\\ No newline") {
+            for (side, source) in sources.iter_mut().enumerate() {
+                if previous == ' ' || previous == ['-', '+'][side] {
+                    assert_eq!(source.pop(), Some('\n'));
+                }
+            }
+        } else {
+            previous = line.chars().next().unwrap();
+            for (side, source) in sources.iter_mut().enumerate() {
+                if previous == ' ' || previous == ['-', '+'][side] {
+                    source.push_str(&line[1..]);
+                }
+            }
+        }
+    }
+    sources
+}
+
+#[test]
 fn partial_stage_unstage_preserves_worktree_and_rejects_stale_diff() -> Result<()> {
     let r = Repo::new()?;
     r.seed();
