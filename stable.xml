@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Storm updates</title>
+    <item>
+      <title>Storm 0.3.0</title>
+      <pubDate>Fri, 04 Dec 2026 12:31:09 +0000</pubDate>
+      <description sparkle:format="plain-text">macOS build: 5.
+
+- Обновления из приложения через Sparkle 2.10.1: проверка версии, описание, загрузка, отмена и явный перезапуск. Команда доступна в меню, палитре и без открытых проектов.
+- Stable/preview, отключаемая фоновая проверка после запуска и каждые шесть часов.
+- Установка после подтверждённого сохранения черновиков всех проектов, настроек и workspace.json. Ошибка подготовки или установки оставляет проекты открытыми.
+- Проверка Ed25519 для appcast и полного ZIP до распаковки; dev-bundle, cargo run и read-only DMG не обновляются.
+- Release workflow по версии, ZIP для Sparkle и DMG для установки. Первая версия с updater устанавливается вручную; публикация требует CI-ключа подписи.
+</description>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/danila718/storm.rs/releases/download/v0.3.0/Storm-0.3.0-arm64.zip" length="45866995" type="application/octet-stream" sparkle:edSignature="hf6F9/9bKONySo130mT2KZbHublgB1hnQGIJ/7BSR+ssDK4JGDecLRKSZFYawMePbjBbz4r5NK4uypJ0hh5RCw=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: MDaiM51nJAR4gDYYQ+zgi0Z2Bc0IaE9HNBE7FPpEZPDq4V1P2gJ3M86qiL2OaFBzbZwUVilIqevxDKVMyGmFBw==
+length: 2291
+-->
