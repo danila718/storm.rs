@@ -73,7 +73,11 @@ impl Client {
         let client = Self::spawn(
             root,
             command,
-            json!({"language_server_worse_reflection.workspace_index.update_interval": 0}),
+            json!({
+                "language_server_worse_reflection.workspace_index.update_interval": 0,
+                // Session-only: never let extension suggestions create .phpactor.json.
+                "language_server_configuration.auto_config": false,
+            }),
         )?;
         client.0.phpactor_compat.store(true, Ordering::Release);
         Ok(client)
@@ -648,6 +652,16 @@ mod tests {
         let root = root.path().canonicalize()?;
         let php = PathBuf::from(std::env::var("STORM_PHP")?);
         let phar = PathBuf::from(std::env::var("STORM_PHPACTOR")?);
+        // A detected tool triggers Phpactor's auto-configuration prompt. An unsupported
+        // prompt used to silently create .phpactor.json with the integration disabled.
+        std::fs::write(
+            root.join("composer.json"),
+            r#"{"require-dev":{"phpstan/phpstan":"*"}}"#,
+        )?;
+        std::fs::write(
+            root.join("composer.lock"),
+            r#"{"packages":[],"packages-dev":[{"name":"phpstan/phpstan","version":"2.0.0"}]}"#,
+        )?;
         let path = root.join("test.php");
         let text = "<?php\nclass Greeting { public function sayHello(): string { return 'hello'; } }\n$greeting = new Greeting();\n$greeting->say";
         std::fs::write(&path, text)?;
@@ -707,6 +721,10 @@ mod tests {
             ..updated
         };
         assert!(client.completion(stale, changed.len()).is_err());
+        assert!(
+            !root.join(".phpactor.json").exists(),
+            "Starting Phpactor must not create configuration in the user's project"
+        );
         Ok(())
     }
 }
