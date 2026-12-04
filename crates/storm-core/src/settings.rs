@@ -55,6 +55,9 @@ pub enum CommandId {
     NextTerminal,
     PreviousTerminal,
     OpenProject,
+    CloseProject,
+    NextProject,
+    PreviousProject,
     CommandPalette,
     ToggleSidebar,
     ToggleBottomPanel,
@@ -66,7 +69,7 @@ pub enum CommandId {
 }
 
 impl CommandId {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 44] = [
         Self::StopLanguageServers,
         Self::GoToDefinition,
         Self::FindReferences,
@@ -100,6 +103,9 @@ impl CommandId {
         Self::NextTerminal,
         Self::PreviousTerminal,
         Self::OpenProject,
+        Self::CloseProject,
+        Self::NextProject,
+        Self::PreviousProject,
         Self::CommandPalette,
         Self::ToggleSidebar,
         Self::ToggleBottomPanel,
@@ -146,6 +152,9 @@ impl CommandId {
             Self::NextTerminal => "Next terminal",
             Self::PreviousTerminal => "Previous terminal",
             Self::OpenProject => "Open project…",
+            Self::CloseProject => "Close project",
+            Self::NextProject => "Next project",
+            Self::PreviousProject => "Previous project",
             Self::CommandPalette => "Command palette",
             Self::ToggleSidebar => "Toggle project sidebar",
             Self::ToggleBottomPanel => "Toggle bottom panel",
@@ -193,6 +202,9 @@ impl CommandId {
             Self::NextTerminal => "cmd-alt-]",
             Self::PreviousTerminal => "cmd-alt-[",
             Self::OpenProject => "cmd-o",
+            Self::CloseProject => "cmd-ctrl-w",
+            Self::NextProject => "cmd-ctrl-]",
+            Self::PreviousProject => "cmd-ctrl-[",
             Self::CommandPalette => "cmd-shift-p",
             Self::ToggleSidebar => "cmd-b",
             Self::ToggleBottomPanel => "cmd-j",

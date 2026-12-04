@@ -14,7 +14,7 @@ struct ResultRow {
     position: (u32, u32),
     action: Option<storm_lsp::Response>,
 }
-impl Workspace {
+impl ProjectWorkspace {
     pub(super) fn stop_language_servers(&mut self, cx: &mut Context<Self>) {
         self.navigation.invalidate();
         self.language_poll = None;
@@ -56,14 +56,16 @@ impl Workspace {
                     let status = hub.summary();
                     if status != last_status {
                         last_status = status;
-                        cx.notify();
+                        if this.visible {
+                            cx.notify();
+                        }
                     }
                     let docs: Vec<_> = this
                         .tabs
                         .iter()
                         .map(|t| t.document.read(cx).snapshot(cx))
                         .collect();
-                    for (tab, snapshot) in this.tabs.iter().zip(&docs) {
+                    for (tab, snapshot) in this.tabs.iter().zip(&docs).filter(|_| this.visible) {
                         let diagnostics = hub
                             .diagnostics(snapshot)
                             .into_iter()
@@ -170,6 +172,7 @@ impl Workspace {
             });
             let owner = cx.entity().downgrade();
             let generation = self.generation;
+            let ui_epoch = self.ui_epoch;
             window.open_dialog(cx, move |dialog, _, _| {
                 let owner = owner.clone();
                 let input = input.clone();
@@ -200,7 +203,11 @@ impl Workspace {
                             return false;
                         }
                         let _ = owner.update(cx, |this, cx| {
-                            if this.generation == generation {
+                            if this.generation == generation
+                                && this.ui_epoch == ui_epoch
+                                && this.visible
+                                && !this.closing
+                            {
                                 this.request_language(
                                     command,
                                     snapshot.clone(),
@@ -251,6 +258,7 @@ impl Workspace {
         self.status = format!("{}…", command.label().trim_end_matches('…')).into();
         cx.notify();
         let generation = self.generation;
+        let ui_epoch = self.ui_epoch;
         let open_versions: Vec<_> = self
             .tabs
             .iter()
@@ -263,6 +271,9 @@ impl Workspace {
             let _ = cx.update(|window, cx| {
                 owner.update(cx, |this, cx| {
                     if this.generation != generation
+                        || this.ui_epoch != ui_epoch
+                        || !this.visible
+                        || this.closing
                         || !this.snapshot_current(&snapshot, cx)
                         || !open_versions.iter().all(|s| this.snapshot_current(s, cx))
                     {
@@ -350,6 +361,7 @@ impl Workspace {
         let rows = Arc::new(rows);
         let owner = cx.entity().downgrade();
         let generation = self.generation;
+        let ui_epoch = self.ui_epoch;
         let state = cx.new(|cx| CommandState::new(window, cx));
         window.open_dialog(cx, move |dialog, _, _| {
             let owner = owner.clone();
@@ -373,7 +385,11 @@ impl Workspace {
                             if let Some(row) = selected.get(index.row).cloned() {
                                 window.close_dialog(cx);
                                 let _ = owner.update(cx, |this, cx| {
-                                    if this.generation != generation {
+                                    if this.generation != generation
+                                        || this.ui_epoch != ui_epoch
+                                        || !this.visible
+                                        || this.closing
+                                    {
                                         return;
                                     }
                                     if let Some(action) = row.action {
@@ -424,6 +440,7 @@ impl Workspace {
         {
             let command = action.value["command"].clone();
             let generation = self.generation;
+            let ui_epoch = self.ui_epoch;
             let versions: Vec<_> = self
                 .tabs
                 .iter()
@@ -435,6 +452,9 @@ impl Workspace {
                 let _ = cx.update(|window, cx| {
                     owner.update(cx, |this, cx| {
                         if this.generation != generation
+                            || this.ui_epoch != ui_epoch
+                            || !this.visible
+                            || this.closing
                             || !versions.iter().all(|s| this.snapshot_current(s, cx))
                         {
                             return;
@@ -463,11 +483,17 @@ impl Workspace {
                 server.client.request("codeAction/resolve", action.value)
             });
             let generation = self.generation;
+            let ui_epoch = self.ui_epoch;
             cx.spawn_in(window, async move |owner, cx| {
                 let result = work.await;
                 let _ = cx.update(|window, cx| {
                     owner.update(cx, |this, cx| {
-                        if this.generation != generation || !this.snapshot_current(&snapshot, cx) {
+                        if this.generation != generation
+                            || this.ui_epoch != ui_epoch
+                            || !this.visible
+                            || this.closing
+                            || !this.snapshot_current(&snapshot, cx)
+                        {
                             return;
                         }
                         match result {
@@ -495,6 +521,7 @@ impl Workspace {
         let Some(project) = &self.project else { return };
         let root = project.root.clone();
         let generation = self.generation;
+        let ui_epoch = self.ui_epoch;
         let buffers: std::collections::BTreeMap<_, _> = self
             .tabs
             .iter()
@@ -517,7 +544,11 @@ impl Workspace {
             let result = work.await;
             let _ = cx.update(|window, cx| {
                 owner.update(cx, |this, cx| {
-                    if this.generation != generation {
+                    if this.generation != generation
+                        || this.ui_epoch != ui_epoch
+                        || !this.visible
+                        || this.closing
+                    {
                         return;
                     }
                     match result {
@@ -578,7 +609,11 @@ impl Workspace {
                                     })
                                     .on_ok(move |_, window, cx| {
                                         let _ = owner.update(cx, |this, cx| {
-                                            if this.generation == generation {
+                                            if this.generation == generation
+                                                && this.ui_epoch == ui_epoch
+                                                && this.visible
+                                                && !this.closing
+                                            {
                                                 this.apply_workspace_edit(
                                                     (*plan).clone(),
                                                     false,
@@ -675,7 +710,7 @@ impl Workspace {
                 let result = work.await;
                 let _ = cx.update(|window, cx| {
                     owner.update(cx, |this, cx| {
-                        if this.generation != generation {
+                        if this.generation != generation || this.closing {
                             return;
                         }
                         match result {

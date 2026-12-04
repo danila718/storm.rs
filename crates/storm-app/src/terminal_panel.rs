@@ -24,9 +24,12 @@ pub struct TerminalPanel {
     next_id: usize,
     focus: FocusHandle,
     error: Option<String>,
+    visible: bool,
+    closed: bool,
+    frozen: bool,
 }
 impl TerminalPanel {
-    pub fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(root: PathBuf, visible: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut panel = Self {
             root,
             tabs: Vec::new(),
@@ -34,11 +37,56 @@ impl TerminalPanel {
             next_id: 1,
             focus: cx.focus_handle(),
             error: None,
+            visible,
+            closed: false,
+            frozen: false,
         };
         panel.new_session(window, cx);
         panel
     }
+    pub fn running_names(&self, cx: &App) -> Vec<String> {
+        self.tabs
+            .iter()
+            .filter(|t| t.error.is_none() && t.view.as_ref().is_none_or(|v| !v.read(cx).exited()))
+            .map(|t| {
+                format!(
+                    "Shell {}{}",
+                    t.id,
+                    if t.view.is_none() { " (starting)" } else { "" }
+                )
+            })
+            .collect()
+    }
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        for tab in &self.tabs {
+            if let Some(view) = &tab.view {
+                view.update(cx, |v, cx| v.set_visible(visible, cx));
+            }
+        }
+        if visible {
+            cx.notify();
+        }
+    }
+    pub fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        self.frozen = frozen;
+        for tab in &self.tabs {
+            if let Some(view) = &tab.view {
+                view.update(cx, |v, cx| v.set_frozen(frozen, cx));
+            }
+        }
+        cx.notify();
+    }
+    pub fn shutdown(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
+        self.tabs.clear();
+        self.active = None;
+        cx.notify();
+    }
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if !self.visible {
+            return;
+        }
         if let Some(view) = self
             .active
             .and_then(|id| self.tabs.iter().find(|t| t.id == id))
@@ -50,6 +98,9 @@ impl TerminalPanel {
         }
     }
     pub fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closed || self.frozen {
+            return;
+        }
         if self.tabs.len() >= MAX_SESSIONS {
             self.error = Some(format!(
                 "Maximum {MAX_SESSIONS} sessions; close one to start another."
@@ -69,7 +120,9 @@ impl TerminalPanel {
         self.start(id, window, cx);
     }
     fn start(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
+        if self.visible {
+            self.focus.focus(window, cx);
+        }
         self.error = None;
         let root = self.root.clone();
         let work = cx.background_spawn(async move {
@@ -82,14 +135,28 @@ impl TerminalPanel {
             let result = work.await;
             let _ = cx.update(|window, cx| {
                 owner.update(cx, |this, cx| {
+                    if this.closed {
+                        return;
+                    }
                     let Some(tab) = this.tabs.iter_mut().find(|tab| tab.id == id) else {
                         return;
                     };
                     match result {
                         Ok(session) => {
                             let view = cx.new(|cx| TerminalView::new(session, window, cx));
-                            tab._subscription = Some(cx.observe(&view, |_, _, cx| cx.notify()));
-                            if this.active == Some(id) && this.focus.is_focused(window) {
+                            view.update(cx, |v, cx| {
+                                v.set_visible(this.visible, cx);
+                                v.set_frozen(this.frozen, cx);
+                            });
+                            tab._subscription = Some(cx.observe(&view, |this, _, cx| {
+                                if this.visible {
+                                    cx.notify();
+                                }
+                            }));
+                            if this.visible
+                                && this.active == Some(id)
+                                && this.focus.is_focused(window)
+                            {
                                 view.update(cx, |view, cx| view.focus(window, cx));
                             }
                             tab.view = Some(view);
@@ -104,6 +171,9 @@ impl TerminalPanel {
         cx.notify();
     }
     pub fn close_active(&mut self, restart: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closed || self.frozen {
+            return;
+        }
         let Some(id) = self.active else {
             if restart {
                 self.new_session(window, cx);
@@ -257,7 +327,7 @@ impl Render for TerminalPanel {
                             .ghost()
                             .small()
                             .label("+ New")
-                            .disabled(self.tabs.len() >= MAX_SESSIONS)
+                            .disabled(self.frozen || self.tabs.len() >= MAX_SESSIONS)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.new_session(window, cx)),
                             ),
@@ -267,7 +337,7 @@ impl Render for TerminalPanel {
                             .ghost()
                             .small()
                             .label("Close")
-                            .disabled(self.active.is_none())
+                            .disabled(self.frozen || self.active.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_active(false, window, cx)
                             })),
@@ -283,5 +353,12 @@ impl Render for TerminalPanel {
                 )
             })
             .child(div().flex_1().min_h_0().child(content))
+    }
+}
+
+#[cfg(test)]
+impl TerminalPanel {
+    pub(crate) fn test_view(&self) -> Option<Entity<TerminalView>> {
+        self.tabs.first().and_then(|t| t.view.clone())
     }
 }

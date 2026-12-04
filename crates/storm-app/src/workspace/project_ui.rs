@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-impl Workspace {
+impl ProjectWorkspace {
     pub(super) fn quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = &self.project else {
             self.status = "Open a project folder first.".into();

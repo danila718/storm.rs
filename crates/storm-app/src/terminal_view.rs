@@ -6,6 +6,8 @@ const CELL_WIDTH: f32 = 8.;
 const CELL_HEIGHT: f32 = 18.;
 pub struct TerminalView {
     session: Session,
+    visible: bool,
+    frozen: bool,
     screen: Arc<Screen>,
     focus: FocusHandle,
     dimensions: (usize, usize),
@@ -25,7 +27,9 @@ impl TerminalView {
                 if owner
                     .update(cx, |this, cx| {
                         this.screen = this.session.snapshot();
-                        cx.notify();
+                        if this.visible {
+                            cx.notify();
+                        }
                     })
                     .is_err()
                 {
@@ -51,6 +55,8 @@ impl TerminalView {
         Self {
             screen: session.snapshot(),
             session,
+            visible: true,
+            frozen: false,
             focus,
             dimensions: (100, 24),
             bounds: Bounds::default(),
@@ -62,6 +68,21 @@ impl TerminalView {
             _focus_subscriptions: vec![focus_in, focus_out],
         }
     }
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if visible {
+            self.screen = self.session.snapshot();
+            cx.notify();
+        }
+    }
+    pub fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        self.frozen = frozen;
+        if frozen {
+            self.composition.clear();
+            self.composition_selection = 0..0;
+        }
+        cx.notify();
+    }
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.focus.focus(window, cx);
     }
@@ -72,6 +93,9 @@ impl TerminalView {
         &self.screen.title
     }
     fn send(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.frozen {
+            return;
+        }
         self.error = self
             .session
             .write(bytes)
@@ -152,6 +176,9 @@ impl TerminalView {
         mods: Modifiers,
         cx: &mut Context<Self>,
     ) {
+        if self.frozen {
+            return;
+        }
         let (row, column, _) = self.cell_at(position);
         if let Some(bytes) =
             self.screen
@@ -585,5 +612,15 @@ impl EntityInputHandler for TerminalView {
     }
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         Some(self.composition.encode_utf16().count())
+    }
+}
+
+#[cfg(test)]
+impl TerminalView {
+    pub(crate) fn test_send(&mut self, command: &str, cx: &mut Context<Self>) {
+        self.send(command.as_bytes().to_vec(), cx);
+    }
+    pub(crate) fn test_text(&self) -> String {
+        self.screen.text()
     }
 }

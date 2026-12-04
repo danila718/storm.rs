@@ -1,4 +1,4 @@
-use crate::workspace::Workspace;
+use crate::app_shell::AppShell;
 use anyhow::{Context as _, Result};
 use gpui_kit::*;
 use storm_core::{CommandId, Settings};
@@ -39,6 +39,9 @@ actions!(
         CloseTerminal,
         NewTerminal,
         OpenProject,
+        CloseProject,
+        NextProject,
+        PreviousProject,
         CommandPalette,
         ToggleSidebar,
         ToggleBottomPanel,
@@ -86,6 +89,9 @@ pub fn action(command: CommandId) -> Box<dyn Action> {
         CommandId::CloseTerminal => Box::new(CloseTerminal),
         CommandId::NewTerminal => Box::new(NewTerminal),
         CommandId::OpenProject => Box::new(OpenProject),
+        CommandId::CloseProject => Box::new(CloseProject),
+        CommandId::NextProject => Box::new(NextProject),
+        CommandId::PreviousProject => Box::new(PreviousProject),
         CommandId::CommandPalette => Box::new(CommandPalette),
         CommandId::ToggleSidebar => Box::new(ToggleSidebar),
         CommandId::ToggleBottomPanel => Box::new(ToggleBottomPanel),
@@ -172,19 +178,20 @@ pub fn bind(settings: &Settings, cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
+pub fn register(workspace: &Entity<AppShell>, cx: &mut App) {
     // Global routing keeps commands available while Kit dialogs own focus.
     macro_rules! handle {
         ($action:ident, $command:ident) => {{
             let owner = workspace.downgrade();
             cx.on_action(move |_: &$action, cx| {
                 if let Some(window) = cx.active_window() {
+                    let target = owner.upgrade().and_then(|shell| shell.read(cx).active_id());
                     let owner = owner.clone();
                     // The dispatching window is still borrowed during this callback.
                     cx.defer(move |cx| {
                         let result = window.update(cx, |_, window, cx| {
                             owner.update(cx, |workspace, cx| {
-                                workspace.dispatch(CommandId::$command, window, cx);
+                                workspace.dispatch(CommandId::$command, target, window, cx);
                             })
                         }).and_then(|result| result);
                         if let Err(error) = result {
@@ -228,6 +235,9 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
     handle!(CloseTerminal, CloseTerminal);
     handle!(NewTerminal, NewTerminal);
     handle!(OpenProject, OpenProject);
+    handle!(CloseProject, CloseProject);
+    handle!(NextProject, NextProject);
+    handle!(PreviousProject, PreviousProject);
     handle!(CommandPalette, CommandPalette);
     handle!(ToggleSidebar, ToggleSidebar);
     handle!(ToggleBottomPanel, ToggleBottomPanel);
@@ -236,7 +246,11 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
     handle!(ShowChanges, ShowChanges);
     handle!(ToggleTheme, ToggleTheme);
     handle!(Quit, Quit);
-    cx.set_menus(vec![
+    update_menus(false, cx);
+}
+
+pub fn update_menus(has_project: bool, cx: &mut App) {
+    let mut menus = vec![
         Menu {
             name: "storm.rs".into(),
             disabled: false,
@@ -268,6 +282,7 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
             disabled: false,
             items: vec![
                 MenuItem::action("Open Project…", OpenProject),
+                MenuItem::action("Close Project", CloseProject),
                 MenuItem::action("Open File…", OpenFile),
                 MenuItem::action("Save", SaveFile),
                 MenuItem::action("New file…", NewFile),
@@ -283,6 +298,8 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
             disabled: false,
             items: vec![
                 MenuItem::action("Command Palette", CommandPalette),
+                MenuItem::action("Next Project", NextProject),
+                MenuItem::action("Previous Project", PreviousProject),
                 MenuItem::action("Project Sidebar", ToggleSidebar),
                 MenuItem::action("Bottom Panel", ToggleBottomPanel),
                 MenuItem::action("Split editor / move tab", SplitEditor),
@@ -298,7 +315,22 @@ pub fn register(workspace: &Entity<Workspace>, cx: &mut App) {
                 MenuItem::action("Working changes", ShowChanges),
             ],
         },
-    ]);
+    ];
+    for menu in &mut menus {
+        for item in &mut menu.items {
+            if let MenuItem::Action {
+                action, disabled, ..
+            } = item
+            {
+                *disabled = !has_project
+                    && !(action.as_any().is::<OpenProject>()
+                        || action.as_any().is::<ToggleTheme>()
+                        || action.as_any().is::<CommandPalette>()
+                        || action.as_any().is::<Quit>());
+            }
+        }
+    }
+    cx.set_menus(menus);
 }
 
 pub fn dispatch(command: CommandId, window: &mut Window, cx: &mut App) {

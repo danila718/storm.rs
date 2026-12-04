@@ -11,13 +11,13 @@ pub(super) struct Tab {
     pub _subscriptions: Vec<Subscription>,
 }
 #[derive(Clone)]
-pub(super) enum External {
+pub(crate) enum External {
     Modified(Arc<str>),
     Deleted,
     Unreadable(String),
 }
 
-impl Workspace {
+impl ProjectWorkspace {
     pub(super) fn session(&self, cx: &App) -> Option<Session> {
         let root = self.project.as_ref()?.root.clone();
         if self.restoring || self.recovery_error {
@@ -52,6 +52,7 @@ impl Workspace {
         })
     }
     pub(super) fn schedule_checkpoint(&mut self, cx: &mut Context<Self>) {
+        self.report_dirty(cx);
         if self.restoring || self.closing {
             return;
         }
@@ -64,6 +65,7 @@ impl Workspace {
         }));
     }
     pub(super) fn checkpoint(&mut self, cx: &mut Context<Self>) {
+        self.report_dirty(cx);
         let Some(session) = self.session(cx) else {
             return;
         };
@@ -80,99 +82,6 @@ impl Workspace {
                     this.status = format!("Recovery was not saved: {result:?}").into();
                     cx.notify();
                 }
-            });
-        })
-        .detach();
-    }
-    pub(super) fn switch_project(
-        &mut self,
-        project: ProjectContext,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.saving || self.restoring || self.closing || self.git_mutating {
-            return;
-        }
-        if self
-            .project
-            .as_ref()
-            .is_some_and(|current| current.root == project.root)
-        {
-            self.scan_disk(window, cx);
-            self.status = "Project is already open".into();
-            return;
-        }
-        let receipt = self
-            .session(cx)
-            .map(|session| self.session_writer.save(session));
-        self.recovery_task = None;
-        self.restoring = true;
-        for tab in &self.tabs {
-            tab.document
-                .read(cx)
-                .buffer
-                .clone()
-                .update(cx, |state, cx| state.set_readonly(true, cx));
-        }
-        self.status = "Saving the current workspace before switching…".into();
-        cx.spawn_in(window, async move |owner, cx| {
-            let result = if let Some(receipt) = receipt {
-                receipt
-                    .recv()
-                    .await
-                    .unwrap_or_else(|_| Err("Recovery writer stopped".into()))
-            } else {
-                Ok(())
-            };
-            let _ = cx.update(|window, cx| {
-                owner.update(cx, |this, cx| {
-                    if let Err(error) = result {
-                        this.restoring = false;
-                        for tab in &this.tabs {
-                            tab.document
-                                .read(cx)
-                                .buffer
-                                .clone()
-                                .update(cx, |state, cx| state.set_readonly(false, cx));
-                        }
-                        this.status = format!("Project switch cancelled: {error}").into();
-                        cx.notify();
-                        return;
-                    }
-                    this.generation += 1;
-                    this.navigation = Default::default();
-                    this.document = None;
-                    this.tabs.clear();
-                    this.active = [None, None];
-                    this.active_group = 0;
-                    this.split = false;
-                    this.split_sizes = None;
-                    this.index = Default::default();
-                    this.watcher = None;
-                    this.expanded.clear();
-                    this.tree_scroll = UniformListScrollHandle::new();
-                    this.scanning = false;
-                    this.recovery_error = false;
-                    this.search_cancel
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                    this.search_task = None;
-                    this.search_results = Default::default();
-                    this.terminal = None;
-                    this.git = None;
-                    this.git_preview = None;
-                    this.git_changes = None;
-                    this.git_preview_open = false;
-                    this.git_preview_active = false;
-                    this.git_subscription = None;
-                    this.lsp = None;
-                    this.language_poll = None;
-                    this.workspace_undo = None;
-                    this.trusted = false;
-                    this.starting_tools = false;
-                    this.project = Some(project);
-                    this.start_project(window, cx);
-                    cx.notify();
-                })
             });
         })
         .detach();
@@ -283,7 +192,7 @@ impl Workspace {
                             this.restoring = false;
                             this.document = this.active[this.active_group].clone();
                             this.reveal_active_file(cx);
-                            if let Some(doc) = &this.document {
+                            if this.visible && let Some(doc) = &this.document {
                                 doc.update(cx, |doc, cx| doc.focus(window, cx));
                             }
                             this.status = format!(
@@ -390,7 +299,7 @@ impl Workspace {
                         return;
                     }
                     this.scanning = false;
-                    if this.git_mutating {
+                    if this.git_mutating || this.closing {
                         return;
                     }
                     this.index = Arc::new(index);
@@ -533,7 +442,7 @@ impl Workspace {
             document.update(cx, |doc, cx| {
                 if let Some(position) = position {
                     doc.jump(position, window, cx);
-                } else {
+                } else if self.visible {
                     doc.focus(window, cx);
                 }
             });
@@ -631,6 +540,7 @@ impl Workspace {
                 continue;
             };
             if tab.external.is_some() {
+                self.save_failed = true;
                 self.status =
                     "Resolve the external change before saving (Use disk / Keep mine).".into();
                 cx.notify();
@@ -647,6 +557,7 @@ impl Workspace {
         if jobs.is_empty() {
             return;
         }
+        self.save_failed = false;
         self.saving = true;
         self.status = "Saving…".into();
         cx.notify();
@@ -698,6 +609,7 @@ impl Workspace {
                             Err(error) => errors.push(error),
                         }
                     }
+                    this.save_failed = !errors.is_empty();
                     this.status = if errors.is_empty() {
                         "Saved".into()
                     } else {
@@ -791,7 +703,9 @@ impl Workspace {
         };
         self.split = false;
         self.split_sizes = None;
-        if let Some(doc) = &self.document {
+        if self.visible
+            && let Some(doc) = &self.document
+        {
             doc.update(cx, |doc, cx| doc.focus(window, cx));
         }
         self.status = "Single editor · all tabs kept".into();
@@ -827,7 +741,9 @@ impl Workspace {
             self.merge_editors(window, cx);
             return;
         }
-        if let Some(doc) = &self.document {
+        if self.visible
+            && let Some(doc) = &self.document
+        {
             doc.update(cx, |doc, cx| doc.focus(window, cx));
         }
         self.checkpoint(cx);

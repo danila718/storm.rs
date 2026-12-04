@@ -1,4 +1,5 @@
 mod app_assets;
+mod app_shell;
 mod commands;
 mod completion;
 mod git_view;
@@ -10,10 +11,11 @@ mod workspace;
 
 use anyhow::{Result, bail};
 use app_assets::AppAssets;
+use app_shell::{AppShell, Startup};
 use gpui_kit::*;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use storm_platform::{AppPaths, SettingsStore, SettingsWriter};
-use workspace::Workspace;
+use workspace::ProjectWorkspace;
 
 fn main() {
     if let Err(error) = run() {
@@ -115,14 +117,10 @@ fn run_application(
         return Ok(());
     }
     let session_store = storm_project::SessionStore::new(paths.settings.with_file_name("sessions"));
-    let project_path = match project_path {
-        Some(path) => Some(path),
-        None => session_store.last_project()?.filter(|path| path.is_dir()),
-    };
     let session_writer = storm_project::SessionWriter::new(session_store.clone())?;
-    let project = project_path
-        .map(|path| storm_project::open_project(&path))
-        .transpose()?;
+    let manifest =
+        storm_project::WorkspaceStore::new(paths.settings.with_file_name("workspace.json"));
+    let manifest_writer = storm_project::WorkspaceWriter::new(manifest.clone())?;
     let writer = SettingsWriter::new(store)?;
     let startup_error = Rc::new(RefCell::new(None));
     let error = startup_error.clone();
@@ -134,7 +132,7 @@ fn run_application(
             cx.quit();
             return;
         }
-        Workspace::apply_theme(&settings, cx);
+        ProjectWorkspace::apply_theme(&settings, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -150,12 +148,16 @@ fn run_application(
         };
         match open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
-                Workspace::new(
-                    settings,
-                    writer,
-                    project,
-                    session_store,
-                    session_writer,
+                AppShell::new(
+                    Startup {
+                        settings,
+                        settings_writer: writer,
+                        sessions: session_store,
+                        checkpoints: session_writer,
+                        manifest,
+                        manifest_writer,
+                        requested: project_path,
+                    },
                     window,
                     cx,
                 )
@@ -164,9 +166,12 @@ fn run_application(
             Ok((handle, view)) => {
                 let guard = view.downgrade();
                 let _ = handle.update(cx, |_, window, cx| {
-                    window.on_window_should_close(cx, move |_, cx| {
+                    window.on_window_should_close(cx, move |window, cx| {
                         guard
-                            .update(cx, |this, cx| this.can_close(cx))
+                            .update(cx, |this, cx| {
+                                this.request_quit(window, cx);
+                                false
+                            })
                             .unwrap_or(true)
                     });
                 });

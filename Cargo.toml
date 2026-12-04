@@ -4,13 +4,13 @@ default-members = ["crates/storm-app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
 
 [workspace.metadata.storm]
-build = 3
+build = 4
 
 [workspace.dependencies]
 storm-core = { path = "crates/storm-core" }

@@ -80,7 +80,7 @@ struct Row {
     label: String,
 }
 
-impl Workspace {
+impl ProjectWorkspace {
     pub(super) fn navigation_command(
         &mut self,
         command: CommandId,

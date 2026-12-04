@@ -49,6 +49,7 @@ pub struct GitView {
     history: Vec<storm_git::Commit>,
     revision: u64,
     reading: bool,
+    visible: bool,
     pub pending: bool,
     outcome: String,
     preview_error: String,
@@ -79,7 +80,13 @@ impl GitView {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 if cx
-                    .update(|window, cx| owner.update(cx, |this, cx| this.refresh(window, cx)))
+                    .update(|window, cx| {
+                        owner.update(cx, |this, cx| {
+                            if this.visible {
+                                this.refresh(window, cx);
+                            }
+                        })
+                    })
                     .ok()
                     .and_then(Result::ok)
                     .is_none()
@@ -104,6 +111,7 @@ impl GitView {
             history: Vec::new(),
             revision: 0,
             reading: false,
+            visible: true,
             pending: false,
             outcome: String::new(),
             preview_error: String::new(),
@@ -116,6 +124,12 @@ impl GitView {
         };
         this.refresh(window, cx);
         this
+    }
+    pub fn set_visible(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if visible {
+            self.refresh(window, cx);
+        }
     }
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.reading || self.pending {

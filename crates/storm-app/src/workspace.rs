@@ -1,4 +1,7 @@
 mod documents;
+mod lifecycle;
+pub(crate) use documents::External;
+pub(crate) use lifecycle::ProjectEvent;
 mod git;
 mod language;
 mod navigation;
@@ -19,9 +22,8 @@ use gpui_kit::{
     *,
 };
 use storm_core::{BottomPanel, CommandId, ProjectContext, Settings, ThemePreference};
-use storm_platform::SettingsWriter;
 
-pub struct Workspace {
+pub struct ProjectWorkspace {
     document: Option<Entity<storm_editor::Document>>,
     tabs: Vec<documents::Tab>,
     active: [Option<Entity<storm_editor::Document>>; 2],
@@ -67,20 +69,20 @@ pub struct Workspace {
     saving: bool,
     starting_tools: bool,
     settings: Settings,
-    writer: SettingsWriter,
     project: Option<ProjectContext>,
     focus: FocusHandle,
     row_layout: Entity<ResizableState>,
-    palette: Entity<CommandState>,
-    opening_project: bool,
-    save_revision: u64,
+    visible: bool,
+    ui_epoch: u64,
+    saved_focus: Option<FocusHandle>,
+    reported_dirty: bool,
+    save_failed: bool,
     status: SharedString,
 }
 
-impl Workspace {
+impl ProjectWorkspace {
     pub fn new(
         settings: Settings,
-        writer: SettingsWriter,
         project: Option<ProjectContext>,
         session_store: storm_project::SessionStore,
         session_writer: storm_project::SessionWriter,
@@ -88,7 +90,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
-        focus.focus(window, cx);
         let mut workspace = Self {
             document: None,
             tabs: Vec::new(),
@@ -141,13 +142,14 @@ impl Workspace {
             saving: false,
             starting_tools: false,
             settings,
-            writer,
             project,
             focus,
             row_layout: cx.new(|_| ResizableState::default()),
-            palette: cx.new(|cx| CommandState::new(window, cx)),
-            opening_project: false,
-            save_revision: 0,
+            visible: false,
+            ui_epoch: 0,
+            saved_focus: None,
+            reported_dirty: false,
+            save_failed: false,
             status: "Ready".into(),
         };
         workspace.search_subscription = Some(cx.subscribe_in(
@@ -160,7 +162,6 @@ impl Workspace {
             },
         ));
         workspace.start_project(window, cx);
-        workspace.persist(cx);
         workspace
     }
 
@@ -322,20 +323,13 @@ impl Workspace {
                 }
                 return;
             }
-            CommandId::OpenProject => {
-                self.open_project(window, cx);
-                return;
-            }
-            CommandId::CommandPalette => {
-                self.open_palette(window, cx);
-                return;
-            }
-            CommandId::Quit => {
-                if self.can_close(cx) {
-                    cx.quit();
-                }
-                return;
-            }
+            CommandId::OpenProject
+            | CommandId::CloseProject
+            | CommandId::NextProject
+            | CommandId::PreviousProject
+            | CommandId::CommandPalette
+            | CommandId::Quit
+            | CommandId::ToggleTheme => return,
             CommandId::ToggleSidebar => {
                 self.settings.sidebar_visible =
                     !self.settings.sidebar_visible || self.settings.sidebar_changes;
@@ -364,13 +358,6 @@ impl Workspace {
                 });
                 self.settings.bottom_visible = true;
             }
-            CommandId::ToggleTheme => {
-                self.settings.theme = match self.settings.theme {
-                    ThemePreference::Dark => ThemePreference::Light,
-                    ThemePreference::Light => ThemePreference::Dark,
-                };
-                Self::apply_theme(&self.settings, cx);
-            }
         }
         tracing::info!(?command, "Command completed");
         self.persist(cx);
@@ -378,119 +365,7 @@ impl Workspace {
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {
-        self.save_revision += 1;
-        let revision = self.save_revision;
-        let receipt = self.writer.save(self.settings.clone());
-        cx.spawn(async move |owner, cx| {
-            let result = receipt
-                .recv()
-                .await
-                .unwrap_or_else(|_| Err("Settings writer stopped".into()));
-            let _ = owner.update(cx, |this, cx| {
-                if revision != this.save_revision {
-                    return;
-                }
-                if let Err(error) = result {
-                    this.status = format!("Settings were not saved: {error}").into();
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn open_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.opening_project || self.saving || self.git_mutating {
-            return;
-        }
-        self.opening_project = true;
-        self.status = "Choose a project folder…".into();
-        cx.notify();
-        let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Open project".into()),
-        });
-        let executor = cx.background_executor().clone();
-        cx.spawn_in(window, async move |owner, cx| {
-            let result = async {
-                let paths = selection.await??;
-                let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
-                    return Ok::<_, anyhow::Error>(None);
-                };
-                executor
-                    .spawn(async move { storm_project::open_project(&path) })
-                    .await
-                    .map(Some)
-            }
-            .await;
-            let _ = cx.update(|window, cx| {
-                owner.update(cx, |this, cx| {
-                    this.opening_project = false;
-                    match result {
-                        Ok(Some(project)) => {
-                            this.switch_project(project, window, cx);
-                        }
-                        Ok(None) => this.status = "Ready".into(),
-                        Err(error) => {
-                            tracing::error!(%error, "Cannot open project");
-                            this.status = format!("Cannot open project: {error:#}").into();
-                        }
-                    }
-                    cx.notify();
-                })
-            });
-        })
-        .detach();
-    }
-
-    pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.closing {
-            return false;
-        }
-        if self.recovery_error && self.tabs.is_empty() {
-            return true;
-        }
-        if self.saving || self.restoring || self.recovery_error || self.git_mutating {
-            self.status =
-                "Finish the current operation or resolve the recovery error before closing.".into();
-            cx.notify();
-            return false;
-        }
-        let Some(session) = self.session(cx) else {
-            return true;
-        };
-        self.recovery_task = None;
-        self.closing = true;
-        for tab in &self.tabs {
-            tab.document
-                .read(cx)
-                .buffer
-                .clone()
-                .update(cx, |state, cx| state.set_readonly(true, cx));
-        }
-        let receipt = self.session_writer.save(session);
-        cx.spawn(async move |owner, cx| {
-            let result = receipt.recv().await;
-            let _ = owner.update(cx, |this, cx| match result {
-                Ok(Ok(())) => cx.quit(),
-                result => {
-                    this.closing = false;
-                    for tab in &this.tabs {
-                        tab.document
-                            .read(cx)
-                            .buffer
-                            .clone()
-                            .update(cx, |state, cx| state.set_readonly(false, cx));
-                    }
-                    this.status = format!("Cannot save recovery: {result:?}").into();
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        false
+        self.schedule_checkpoint(cx);
     }
 
     fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -562,6 +437,7 @@ impl Workspace {
         let generation = self.generation;
         if self.git.is_none() {
             let git = cx.new(|cx| crate::git_view::GitView::new(root.clone(), window, cx));
+            git.update(cx, |g, cx| g.set_visible(self.visible, window, cx));
             self.git_subscription = Some(cx.subscribe_in(
                 &git,
                 window,
@@ -572,9 +448,9 @@ impl Workspace {
             self.git = Some(git);
         }
         if self.terminal.is_none() {
-            self.terminal = Some(
-                cx.new(|cx| crate::terminal_panel::TerminalPanel::new(root.clone(), window, cx)),
-            );
+            self.terminal = Some(cx.new(|cx| {
+                crate::terminal_panel::TerminalPanel::new(root.clone(), self.visible, window, cx)
+            }));
         }
         let settings = self.settings.clone();
         let open_files: Vec<_> = self
@@ -594,6 +470,9 @@ impl Workspace {
             let _ = owner.update(cx, |this, cx| {
                 if generation != this.generation || language_generation != this.language_generation
                 {
+                    for server in result.servers {
+                        server.client.stop();
+                    }
                     return;
                 }
                 this.starting_tools = false;
@@ -605,40 +484,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette
-            .update(cx, |state, cx| state.set_query("", window, cx));
-        let state = self.palette.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let state = state.clone();
-            dialog
-                .close_button(false)
-                .p_0()
-                .content(move |content, _, _| {
-                    content.child(
-                        Command::new(&state)
-                            .large()
-                            .bordered(false)
-                            .placeholder("Search commands…")
-                            .items(
-                                CommandId::ALL
-                                    .into_iter()
-                                    .filter(|command| *command != CommandId::CommandPalette)
-                                    .map(|command| {
-                                        CommandItem::new()
-                                            .label(command.label())
-                                            .action(commands::action(command))
-                                    }),
-                            )
-                            .on_confirm(|_, window, cx| {
-                                window.close_dialog(cx);
-                            }),
-                    )
-                })
-        });
-        self.palette.update(cx, |state, cx| state.focus(window, cx));
     }
 
     fn command_button(id: &'static str, label: &'static str, command: CommandId) -> Button {
@@ -810,14 +655,22 @@ impl Workspace {
     }
 }
 
-impl Render for Workspace {
+impl Render for ProjectWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.restoring {
+            return div()
+                .size_full()
+                .p_6()
+                .bg(cx.theme().background)
+                .child("Opening project and restoring documents…")
+                .into_any_element();
+        }
         // Keep only enough room for the editor; panel limits follow the window,
         // including when restoring large saved sizes on a smaller display.
         let editor_width = px(if self.split { 480. } else { 240. });
         let sidebar_max = (window.viewport_size().width - editor_width).max(px(180.));
         let bottom_max =
-            (window.viewport_size().height - window.rem_size() * 5. - px(120.)).max(px(120.));
+            (window.viewport_size().height - window.rem_size() * 7.5 - px(120.)).max(px(120.));
         let sidebar = self.project_sidebar(cx);
         let editor = self.editor_groups(cx);
         let bottom = self.bottom(cx);
@@ -1009,5 +862,6 @@ impl Render for Workspace {
                         env!("CARGO_PKG_VERSION")
                     ))),
             )
+            .into_any_element()
     }
 }

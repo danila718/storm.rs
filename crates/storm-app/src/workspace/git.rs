@@ -2,7 +2,7 @@ use super::*;
 use crate::git_view::{GitEvent, GitView, Request};
 use documents::External;
 
-impl Workspace {
+impl ProjectWorkspace {
     pub(super) fn git_event(
         &mut self,
         git: Entity<GitView>,
@@ -19,7 +19,7 @@ impl Workspace {
                 cx.notify();
             }
             GitEvent::Open(path) => self.open_path(path.clone(), None, window, cx),
-            GitEvent::Run(request) => self.run_git(git, *request.clone(), window, cx),
+            GitEvent::Run(request) => cx.emit(ProjectEvent::GitRequest(git, request.clone())),
         }
     }
     pub(super) fn show_git_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -30,7 +30,9 @@ impl Workspace {
         self.git_preview_active = true;
         self.active_group = 0;
         self.document = None;
-        self.focus.focus(window, cx);
+        if self.visible {
+            self.focus.focus(window, cx);
+        }
         cx.notify();
     }
     pub(super) fn close_git_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -38,7 +40,9 @@ impl Workspace {
         let active = self.git_preview_active && self.active_group == 0;
         self.git_preview_active = false;
         if active {
-            self.focus.focus(window, cx);
+            if self.visible {
+                self.focus.focus(window, cx);
+            }
             self.document = self.active[0].clone();
             if let Some(document) = self.document.clone() {
                 self.activate(document, None, window, cx);
@@ -46,168 +50,136 @@ impl Workspace {
         }
         cx.notify();
     }
-    fn run_git(
-        &mut self,
-        git: Entity<GitView>,
-        request: Request,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.git_mutating || self.saving || self.restoring || self.closing || self.recovery_error
-        {
-            git.update(cx, |git, cx| {
-                git.finish(
-                    Err("Finish the current operation before running Git".into()),
-                    false,
-                    window,
-                    cx,
-                )
-            });
-            return;
-        }
-        let dirty: Vec<_> = self
-            .tabs
+    pub(crate) fn git_dirty(
+        &self,
+        request: &Request,
+        cx: &App,
+    ) -> Vec<Entity<storm_editor::Document>> {
+        self.tabs
             .iter()
             .filter(|tab| {
                 let doc = tab.document.read(cx);
-                request
-                    .operation
-                    .affects_buffer(&request.repository.root, &doc.path)
+                doc.path.starts_with(&request.repository.root)
+                    && request
+                        .operation
+                        .affects_buffer(&request.repository.root, &doc.path)
                     && (doc.dirty(cx) || tab.missing)
             })
-            .map(|tab| tab.document.clone())
-            .collect();
-        if !dirty.is_empty() {
-            let prompt=window.prompt(PromptLevel::Warning, "Save files before this Git operation?", Some("Git operates on saved files. Save, review the refreshed changes, then repeat the operation. Cancel keeps your drafts."), &["Cancel", "Save files"],cx);
-            self.git_mutating = true;
-            let generation = self.generation;
-            cx.spawn_in(window,async move |owner,cx| {
-                let answer=prompt.await;
-                let _=cx.update(|window,cx| owner.update(cx,|this,cx| {
-                    this.git_mutating=false;
-                    if this.generation!=generation { return; }
-                    let save=matches!(answer,Ok(1));
-                    this.status="Git operation cancelled; drafts kept".into();
-                    git.update(cx,|git,cx|git.finish(Ok(if save {"Git operation paused. After saving, review the refreshed diff and repeat the action."}else{"Git operation cancelled; drafts kept."}.into()),false,window,cx));
-                    if save { this.save_documents(dirty,window,cx); }
-                    cx.notify();
-                }));
-            }).detach();
-            return;
-        }
+            .map(|t| t.document.clone())
+            .collect()
+    }
+    pub(crate) fn git_ready(&self) -> bool {
+        !self.git_mutating
+            && !self.saving
+            && !self.restoring
+            && !self.closing
+            && !self.recovery_error
+    }
+    pub(crate) fn save_git_documents(
+        &mut self,
+        documents: Vec<Entity<storm_editor::Document>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_documents(documents, window, cx);
+    }
+    pub(crate) fn prepare_git(
+        &mut self,
+        changes_worktree: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<GitBuffer> {
         self.git_mutating = true;
-        // Invalidate reads started before Git changes the working tree.
         self.disk_revision += 1;
         self.scanning = false;
-        let changes_worktree = request.operation.changes_worktree();
-        let snapshots: Vec<_> = if changes_worktree {
+        let snapshots = if changes_worktree {
             self.tabs
                 .iter()
-                .map(|tab| {
-                    (
-                        tab.document.clone(),
-                        tab.document.read(cx).snapshot(cx),
-                        tab.document.read(cx).baseline(),
-                    )
+                .map(|t| GitBuffer {
+                    document: t.document.clone(),
+                    snapshot: t.document.read(cx).snapshot(cx),
+                    baseline: t.document.read(cx).baseline(),
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        for (document, _, _) in &snapshots {
+        for buffer in &snapshots {
+            buffer
+                .document
+                .read(cx)
+                .buffer
+                .clone()
+                .update(cx, |s, cx| s.set_readonly(true, cx));
+        }
+        self.status = "Git operation in this worktree…".into();
+        cx.notify();
+        snapshots
+    }
+    pub(crate) fn finish_git(
+        &mut self,
+        snapshots: Vec<GitBuffer>,
+        files: Vec<Result<std::sync::Arc<str>, External>>,
+        success: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.git_mutating = false;
+        for (buffer, disk) in snapshots.into_iter().zip(files) {
+            let GitBuffer {
+                document,
+                snapshot,
+                baseline,
+            } = buffer;
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.document == document) else {
+                continue;
+            };
+            let current = document.read(cx);
+            if current.path == snapshot.path
+                && current.baseline() == baseline
+                && current.version.load(std::sync::atomic::Ordering::SeqCst) == snapshot.version.0
+            {
+                match disk {
+                    Ok(text) if text == baseline => {
+                        tab.external = None;
+                        tab.missing = false;
+                    }
+                    Ok(text) if !current.dirty(cx) => {
+                        document.update(cx, |d, cx| d.reload(text, window, cx));
+                        tab.external = None;
+                        tab.missing = false;
+                    }
+                    Ok(text) => tab.external = Some(External::Modified(text)),
+                    Err(error) => {
+                        tab.missing = matches!(error, External::Deleted);
+                        tab.external = Some(error);
+                    }
+                }
+            }
             document
                 .read(cx)
                 .buffer
                 .clone()
-                .update(cx, |state, cx| state.set_readonly(true, cx));
+                .update(cx, |s, cx| s.set_readonly(false, cx));
         }
-        let paths: Vec<_> = snapshots
-            .iter()
-            .map(|(_, snapshot, _)| snapshot.path.clone())
-            .collect();
-        let root = self.project.as_ref().unwrap().root.clone();
-        let committed = matches!(request.operation, storm_git::Operation::Commit(_));
-        let generation = self.generation;
-        self.status = format!("Git: {}…", request.operation.label()).into();
+        self.status = if success {
+            "Git operation completed"
+        } else {
+            "Git operation failed · see Git panel"
+        }
+        .into();
+        self.checkpoint(cx);
+        self.scan_disk(window, cx);
+        if self.visible
+            && let Some(git) = &self.git
+        {
+            git.update(cx, |g, cx| g.refresh(window, cx));
+        }
         cx.notify();
-        let work = cx.background_spawn(async move {
-            let result = request
-                .repository
-                .execute(&request.operation, &request.stamp)
-                .map_err(|e| format!("{e:#}"));
-            // Read even after failure/timeout: hooks or a remote operation may have changed files.
-            let files: Vec<_> = paths
-                .iter()
-                .map(|path| {
-                    storm_project::load_file(&root, path)
-                        .map(|file| file.text)
-                        .map_err(|e| {
-                            if !path.try_exists().unwrap_or(true) {
-                                External::Deleted
-                            } else {
-                                External::Unreadable(format!("{e:#}"))
-                            }
-                        })
-                })
-                .collect();
-            (result, files)
-        });
-        cx.spawn_in(window, async move |owner, cx| {
-            let (result, files) = work.await;
-            let _ = cx.update(|window, cx| {
-                owner.update(cx, |this, cx| {
-                    this.git_mutating = false;
-                    if this.generation != generation {
-                        return;
-                    }
-                    for ((document, snapshot, baseline), disk) in snapshots.into_iter().zip(files) {
-                        let Some(tab) = this.tabs.iter_mut().find(|t| t.document == document)
-                        else {
-                            continue;
-                        };
-                        let current = document.read(cx);
-                        let unchanged = current.path == snapshot.path
-                            && current.baseline() == baseline
-                            && current.version.load(std::sync::atomic::Ordering::SeqCst)
-                                == snapshot.version.0;
-                        if unchanged {
-                            match disk {
-                                Ok(text) if text == baseline => {
-                                    tab.external = None;
-                                    tab.missing = false;
-                                }
-                                Ok(text) if !current.dirty(cx) => {
-                                    document.update(cx, |doc, cx| doc.reload(text, window, cx));
-                                    tab.external = None;
-                                    tab.missing = false;
-                                }
-                                Ok(text) => {
-                                    tab.external = Some(External::Modified(text));
-                                }
-                                Err(error) => {
-                                    tab.missing = matches!(error, External::Deleted);
-                                    tab.external = Some(error);
-                                }
-                            }
-                        }
-                        document
-                            .read(cx)
-                            .buffer
-                            .clone()
-                            .update(cx, |state, cx| state.set_readonly(false, cx));
-                    }
-                    this.status = if result.is_ok() {
-                        "Git operation completed".into()
-                    } else {
-                        "Git operation failed · see Git panel".into()
-                    };
-                    git.update(cx, |git, cx| git.finish(result, committed, window, cx));
-                    this.checkpoint(cx);
-                    this.scan_disk(window, cx);
-                    cx.notify();
-                })
-            });
-        })
-        .detach();
     }
+}
+
+pub(crate) struct GitBuffer {
+    pub document: Entity<storm_editor::Document>,
+    pub snapshot: storm_core::DocumentSnapshot,
+    pub baseline: std::sync::Arc<str>,
 }
