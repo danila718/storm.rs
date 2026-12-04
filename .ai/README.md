@@ -12,6 +12,7 @@ storm.rs — нативная IDE на Rust с универсальной язы
 | [ADR-0011: вкладки проектов](adr/0011-project-tabs-and-welcome-screen.md) | Владение несколькими проектами, закрытие и восстановление окна | Предложен |
 | [Этап 8: несколько проектов](plans/0009-multiple-projects.md) | Вкладки проектов, Recent projects и стартовый экран | Не начат |
 | [Шаблон ADR](adr/template.md) | Основа для новых архитектурных решений | Шаблон |
+| [ADR-0012: Code Project и AI Workspace](adr/0012-code-project-and-ai-workspace.md) | Два типа открытия, manifest окружения и сохранение этапа 8 | Предложен |
 
 - [ADR-0002: контракты сквозного прототипа](adr/0002-prototype-integration.md).
 - [Этап 2: реализация и проверки](plans/0003-vertical-prototype.md).
