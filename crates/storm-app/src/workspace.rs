@@ -9,7 +9,7 @@ use crate::commands;
 use gpui_kit::{
     assets::IconName,
     component::{
-        ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, WindowExt,
+        ActiveTheme, Disableable, Icon, Selectable, Sizable, ThemeMode, WindowExt,
         button::{Button, ButtonVariants},
         command::{Command, CommandItem, CommandState},
         label::Label,
@@ -164,8 +164,7 @@ impl Workspace {
             ThemePreference::Dark => ThemeMode::Dark,
             ThemePreference::Light => ThemeMode::Light,
         };
-        Theme::change(mode, None, cx);
-        storm_editor::apply_color_scheme(cx);
+        crate::theme::apply(mode, cx);
     }
 
     pub fn dispatch(&mut self, command: CommandId, window: &mut Window, cx: &mut Context<Self>) {
@@ -728,6 +727,7 @@ impl Workspace {
                     .gap_1()
                     .px_2()
                     .h_10()
+                    .bg(cx.theme().tab_bar)
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
@@ -845,6 +845,7 @@ impl Render for Workspace {
                     .items_center()
                     .gap_2()
                     .px_3()
+                    .bg(cx.theme().title_bar)
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
@@ -917,6 +918,7 @@ impl Render for Workspace {
                     .gap_1()
                     .px_2()
                     .text_xs()
+                    .bg(cx.theme().status_bar)
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .child(self.tool_window_button(CommandId::ToggleSidebar, cx))

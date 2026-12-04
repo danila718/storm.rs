@@ -1,0 +1,28 @@
+{
+  "name": "Storm Dark",
+  "mode": "dark",
+  "colors": {
+    "background": "#242424",
+    "foreground": "#e6e6e6",
+    "border": "#3b3b3b",
+    "input.border": "#484848",
+    "muted.background": "#303030",
+    "muted.foreground": "#a6a6a6",
+    "accent.background": "#363636",
+    "secondary.background": "#303030",
+    "secondary.hover.background": "#3b3b3b",
+    "secondary.active.background": "#454545",
+    "button.background": "#303030",
+    "button.hover.background": "#3b3b3b",
+    "button.active.background": "#454545",
+    "popover.background": "#2c2c2c",
+    "sidebar.background": "#1c1c1c",
+    "sidebar.accent.background": "#303030",
+    "tab_bar.background": "#202020",
+    "tab.active.background": "#303030",
+    "title_bar.background": "#282828",
+    "status_bar.background": "#202020",
+    "scrollbar.thumb.background": "#555555",
+    "scrollbar.thumb.hover.background": "#707070"
+  }
+}

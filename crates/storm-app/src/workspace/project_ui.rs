@@ -678,7 +678,7 @@ impl Workspace {
                     } else {
                         transparent_black()
                     })
-                    .when(selected, |tab| tab.bg(cx.theme().accent))
+                    .when(selected, |tab| tab.bg(cx.theme().tab_active))
                     .child(
                         Button::new(("tab", document.entity_id()))
                             .ghost()
@@ -724,7 +724,7 @@ impl Workspace {
                     } else {
                         transparent_black()
                     })
-                    .when(preview_active, |tab| tab.bg(cx.theme().accent))
+                    .when(preview_active, |tab| tab.bg(cx.theme().tab_active))
                     .child(
                         Button::new("activate-git-preview")
                             .ghost()
@@ -806,6 +806,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .overflow_x_scroll()
+                    .bg(cx.theme().tab_bar)
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .children(tabs),

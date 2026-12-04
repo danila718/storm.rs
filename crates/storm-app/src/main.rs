@@ -5,6 +5,7 @@ mod git_view;
 mod logging;
 mod terminal_panel;
 mod terminal_view;
+mod theme;
 mod workspace;
 
 use anyhow::{Result, bail};
