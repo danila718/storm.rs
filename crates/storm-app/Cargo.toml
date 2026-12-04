@@ -19,6 +19,7 @@ storm-editor.workspace = true
 storm-lsp.workspace = true
 storm-terminal.workspace = true
 storm-git.workspace = true
+storm-updater.workspace = true
 lsp-types.workspace = true
 serde_json.workspace = true
 gpui-kit.workspace = true

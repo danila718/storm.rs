@@ -6881,7 +6881,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "storm-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6895,6 +6895,7 @@ dependencies = [
  "storm-platform",
  "storm-project",
  "storm-terminal",
+ "storm-updater",
  "tempfile",
  "tracing",
  "tracing-appender",
@@ -6904,14 +6905,14 @@ dependencies = [
 
 [[package]]
 name = "storm-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "storm-editor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gpui-kit",
  "serde_json",
@@ -6927,7 +6928,7 @@ dependencies = [
 
 [[package]]
 name = "storm-git"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "sha2 0.10.9",
@@ -6937,7 +6938,7 @@ dependencies = [
 
 [[package]]
 name = "storm-lsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -6952,7 +6953,7 @@ dependencies = [
 
 [[package]]
 name = "storm-platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6966,7 +6967,7 @@ dependencies = [
 
 [[package]]
 name = "storm-project"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6981,7 +6982,7 @@ dependencies = [
 
 [[package]]
 name = "storm-terminal"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -6990,6 +6991,15 @@ dependencies = [
  "portable-pty",
  "storm-platform",
  "tempfile",
+]
+
+[[package]]
+name = "storm-updater"
+version = "0.3.0"
+dependencies = [
+ "cc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

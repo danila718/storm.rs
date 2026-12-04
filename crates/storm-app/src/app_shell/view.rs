@@ -296,6 +296,17 @@ impl Render for AppShell {
                             )
                             .on_click(cx.listener(|this, _, w, cx| this.open_project(w, cx))),
                     )
+                    .child(
+                        Button::new("show-updates")
+                            .ghost()
+                            .small()
+                            .label(match self.updates.snapshot.phase {
+                                crate::updater::Phase::Available => "Update available",
+                                crate::updater::Phase::Ready => "Restart to update",
+                                _ => "Updates…",
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
+                    )
                     .when(self.projects.is_empty(), |el| {
                         el.child(
                             Button::new("welcome-theme")
@@ -308,6 +319,7 @@ impl Render for AppShell {
                         )
                     }),
             )
+            .when(self.updates.visible, |el| el.child(self.updates_panel(cx)))
             .when(!self.status.is_empty(), |el| {
                 el.child(
                     div()

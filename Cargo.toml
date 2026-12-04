@@ -4,13 +4,13 @@ default-members = ["crates/storm-app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
 
 [workspace.metadata.storm]
-build = 4
+build = 5
 
 [workspace.dependencies]
 storm-core = { path = "crates/storm-core" }
@@ -20,6 +20,7 @@ storm-editor = { path = "crates/storm-editor" }
 storm-lsp = { path = "crates/storm-lsp" }
 storm-terminal = { path = "crates/storm-terminal" }
 storm-git = { path = "crates/storm-git" }
+storm-updater = { path = "crates/storm-updater" }
 alacritty_terminal = "=0.26.0"
 portable-pty = "=0.9.0"
 lsp-types = "=0.97.0"

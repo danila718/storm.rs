@@ -49,6 +49,7 @@ actions!(
         ShowGit,
         ShowChanges,
         ToggleTheme,
+        CheckUpdates,
         Quit
     ]
 );
@@ -99,6 +100,7 @@ pub fn action(command: CommandId) -> Box<dyn Action> {
         CommandId::ShowGit => Box::new(ShowGit),
         CommandId::ShowChanges => Box::new(ShowChanges),
         CommandId::ToggleTheme => Box::new(ToggleTheme),
+        CommandId::CheckUpdates => Box::new(CheckUpdates),
         CommandId::Quit => Box::new(Quit),
     }
 }
@@ -245,6 +247,7 @@ pub fn register(workspace: &Entity<AppShell>, cx: &mut App) {
     handle!(ShowGit, ShowGit);
     handle!(ShowChanges, ShowChanges);
     handle!(ToggleTheme, ToggleTheme);
+    handle!(CheckUpdates, CheckUpdates);
     handle!(Quit, Quit);
     update_menus(false, cx);
 }
@@ -255,6 +258,7 @@ pub fn update_menus(has_project: bool, cx: &mut App) {
             name: "storm.rs".into(),
             disabled: false,
             items: vec![
+                MenuItem::action("Check for updates…", CheckUpdates),
                 MenuItem::action("Switch Theme", ToggleTheme),
                 MenuItem::separator(),
                 MenuItem::action("Quit storm.rs", Quit),
@@ -326,6 +330,7 @@ pub fn update_menus(has_project: bool, cx: &mut App) {
                     && !(action.as_any().is::<OpenProject>()
                         || action.as_any().is::<ToggleTheme>()
                         || action.as_any().is::<CommandPalette>()
+                        || action.as_any().is::<CheckUpdates>()
                         || action.as_any().is::<Quit>());
             }
         }

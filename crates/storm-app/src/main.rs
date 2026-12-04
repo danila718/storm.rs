@@ -7,6 +7,7 @@ mod logging;
 mod terminal_panel;
 mod terminal_view;
 mod theme;
+mod updater;
 mod workspace;
 
 use anyhow::{Result, bail};

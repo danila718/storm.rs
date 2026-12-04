@@ -1,0 +1,20 @@
+[package]
+name = "storm-updater"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+cc = "1"
+
+# Only ffi.rs may cross the audited native boundary. All other crates keep forbid.
+[lints.rust]
+unsafe_code = "deny"
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

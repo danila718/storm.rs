@@ -8,9 +8,16 @@ enum Phase {
     Saving,
     Checkpoint,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    CloseProjects,
+    Quit,
+    RestartForUpdate,
+}
+
 pub(super) struct CloseJob {
     ids: Vec<ProjectId>,
-    quit: bool,
+    purpose: Purpose,
     revision: u64,
     phase: Phase,
     pub message: String,
@@ -27,6 +34,9 @@ impl AppShell {
     pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Closing the last tab already persisted the empty manifest. With no projects,
         // a damaged history file must not trap the user on the welcome screen.
+        if self.close.is_some() {
+            return;
+        }
         if self.projects.is_empty() && !self.loading && !self.opening {
             cx.quit();
             return;
@@ -45,10 +55,41 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.begin_close(
+            ids,
+            if quit {
+                Purpose::Quit
+            } else {
+                Purpose::CloseProjects
+            },
+            window,
+            cx,
+        );
+    }
+    pub(super) fn request_update_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.updates.backend.snapshot().phase != crate::updater::Phase::Ready {
+            self.updates.visible = true;
+            cx.notify();
+            return;
+        }
+        self.begin_close(
+            self.projects.iter().map(|p| p.id).collect(),
+            Purpose::RestartForUpdate,
+            window,
+            cx,
+        );
+    }
+    fn begin_close(
+        &mut self,
+        ids: Vec<ProjectId>,
+        purpose: Purpose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.close.is_some() || self.modal || window.has_active_dialog(cx) {
             return;
         }
-        if !quit
+        if purpose == Purpose::CloseProjects
             && (ids.is_empty()
                 || ids
                     .iter()
@@ -60,7 +101,7 @@ impl AppShell {
         let revision = self.close_revision;
         self.close = Some(CloseJob {
             ids,
-            quit,
+            purpose,
             revision,
             phase: Phase::Waiting,
             message: "Preparing to close…".into(),
@@ -96,7 +137,8 @@ impl AppShell {
         if self.loading || self.opening {
             return true;
         }
-        let quit = job.quit;
+        let quit = job.purpose != Purpose::CloseProjects;
+        let updating = job.purpose == Purpose::RestartForUpdate;
         let phase = job.phase;
         let ids = if quit {
             self.projects.iter().map(|p| p.id).collect()
@@ -186,7 +228,9 @@ impl AppShell {
         };
         let prompt = window.prompt(
             PromptLevel::Warning,
-            if quit {
+            if updating {
+                "Restart Storm to install the update?"
+            } else if quit {
                 "Quit Storm?"
             } else {
                 "Close project?"
@@ -226,6 +270,7 @@ impl AppShell {
     }
     pub(super) fn cancel_close(&mut self, cx: &mut Context<Self>) {
         if let Some(job) = self.close.take() {
+            self.updates.preparing = false;
             if matches!(job.phase, Phase::Saving | Phase::Checkpoint) {
                 for tab in self.projects.iter().filter(|p| job.ids.contains(&p.id)) {
                     tab.workspace.update(cx, |w, cx| w.freeze(false, cx));
@@ -247,7 +292,7 @@ impl AppShell {
         };
         job.phase = Phase::Checkpoint;
         job.message = "Saving project recovery and workspace…".into();
-        let (ids, quit, revision) = (job.ids.clone(), job.quit, job.revision);
+        let (ids, purpose, revision) = (job.ids.clone(), job.purpose, job.revision);
         let mut receipts = vec![];
         for tab in self.projects.iter().filter(|p| ids.contains(&p.id)) {
             match tab.workspace.update(cx, |w, cx| w.close_checkpoint(cx)) {
@@ -261,7 +306,7 @@ impl AppShell {
         }
         receipts.push(self.settings_writer.save(self.settings.clone()));
         let mut manifest = self.snapshot();
-        if !quit {
+        if purpose == Purpose::CloseProjects {
             for tab in self.projects.iter().filter(|p| ids.contains(&p.id)) {
                 manifest.closed(&tab.root);
             }
@@ -303,12 +348,29 @@ impl AppShell {
                         );
                         return;
                     }
+                    if purpose == Purpose::RestartForUpdate {
+                        // Retain buffers and tools until the native installer terminates us.
+                        // A late installation error can therefore unfreeze the intact IDE.
+                        if this.updates.backend.install_after_checkpoint() {
+                            this.updates.preparing = true;
+                            this.manifest = manifest;
+                            this.close.as_mut().unwrap().message =
+                                "Installing update and restarting…".into();
+                        } else {
+                            this.fail_close(
+                                "Update is no longer ready; projects remain open.".into(),
+                                cx,
+                            );
+                        }
+                        cx.notify();
+                        return;
+                    }
                     for tab in this.projects.iter().filter(|p| ids.contains(&p.id)) {
                         tab.workspace.update(cx, |w, cx| w.shutdown(cx));
                     }
                     this.manifest = manifest;
                     this.close = None;
-                    if quit {
+                    if purpose == Purpose::Quit {
                         cx.quit();
                         return;
                     }

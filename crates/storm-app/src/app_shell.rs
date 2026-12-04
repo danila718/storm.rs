@@ -2,6 +2,7 @@ mod closing;
 mod git;
 #[cfg(test)]
 mod tests;
+mod updating;
 mod view;
 
 use crate::{
@@ -58,6 +59,7 @@ pub(crate) struct AppShell {
     modal: bool,
     close: Option<closing::CloseJob>,
     close_revision: u64,
+    updates: crate::updater::UpdateService,
     git_roots: Vec<PathBuf>,
     status: String,
     recent_available: HashMap<PathBuf, bool>,
@@ -86,10 +88,12 @@ impl AppShell {
             modal: false,
             close: None,
             close_revision: 0,
+            updates: crate::updater::UpdateService::new(),
             git_roots: vec![],
             status: String::new(),
             recent_available: HashMap::new(),
         };
+        this.start_update_polling(cx);
         this.focus.focus(window, cx);
         this.restore(manifest_store, session_store, requested, window, cx);
         this
@@ -302,6 +306,7 @@ impl AppShell {
                     self.request_close(vec![id], false, window, cx);
                 }
             }
+            CommandId::CheckUpdates => self.check_updates(cx),
             CommandId::Quit => self.request_quit(window, cx),
             CommandId::NextProject | CommandId::PreviousProject => {
                 if self.projects.is_empty() {
@@ -497,6 +502,7 @@ impl AppShell {
                                                     c,
                                                     CommandId::OpenProject
                                                         | CommandId::ToggleTheme
+                                                        | CommandId::CheckUpdates
                                                         | CommandId::Quit
                                                 ))
                                     })

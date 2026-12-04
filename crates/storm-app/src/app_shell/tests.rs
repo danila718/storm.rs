@@ -679,3 +679,197 @@ fn quit_checkpoints_inactive_drafts_and_preserves_open_manifest(cx: &mut TestApp
         Some("quit draft alpha\n")
     );
 }
+
+struct TestUpdater {
+    state: std::rc::Rc<std::cell::RefCell<crate::updater::Snapshot>>,
+    installs: std::rc::Rc<std::cell::Cell<usize>>,
+    on_install: Box<dyn Fn()>,
+}
+
+#[gpui::test]
+fn updates_are_available_on_welcome_and_preferences_persist(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    let (window, shell) = shell(cx, &f);
+    window
+        .update(cx, |_, w, cx| {
+            crate::commands::register(&shell, cx);
+            w.render_frame(cx);
+            w.click("show-updates", cx);
+        })
+        .unwrap();
+    pump(cx, |cx| shell.read(cx).updates.visible);
+    window
+        .update(cx, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(w.try_find_by_label("Hide updates").is_some());
+            w.click("updates-automatic", cx);
+        })
+        .unwrap();
+    pump(cx, |cx| !shell.read(cx).settings.automatic_update_checks);
+    let receipt =
+        cx.update(|cx| shell.update(cx, |s, _| s.settings_writer.save(s.settings.clone())));
+    receipt.recv_blocking().unwrap().unwrap();
+    assert!(
+        !SettingsStore::new(f.data.join("settings.json"))
+            .load()
+            .unwrap()
+            .automatic_update_checks
+    );
+    window
+        .update(cx, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("updates-hide", cx);
+        })
+        .unwrap();
+    pump(cx, |cx| !shell.read(cx).updates.visible);
+}
+impl crate::updater::Backend for TestUpdater {
+    fn snapshot(&self) -> crate::updater::Snapshot {
+        self.state.borrow().clone()
+    }
+    fn check(&mut self, _: bool) -> bool {
+        false
+    }
+    fn download(&mut self) -> bool {
+        false
+    }
+    fn cancel(&mut self) -> bool {
+        false
+    }
+    fn install_after_checkpoint(&mut self) -> bool {
+        (self.on_install)();
+        self.installs.set(self.installs.get() + 1);
+        self.state.borrow_mut().phase = crate::updater::Phase::Installing;
+        true
+    }
+}
+
+#[gpui::test]
+fn update_cancel_checkpoint_three_projects_and_late_error_preserve_drafts(cx: &mut TestAppContext) {
+    use crate::updater::{Phase, Snapshot, UpdateService};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    let f = Fixture::new();
+    let c = f.a.parent().unwrap().join("third");
+    fs::create_dir(&c).unwrap();
+    let (window, shell) = shell(cx, &f);
+    open(cx, window, &shell, &f.a);
+    let a = cx.read(|cx| shell.read(cx).projects[0].workspace.clone());
+    let doc = open_document(cx, window, &a, &f.a.join("file.txt"));
+    edit(cx, window, &doc, "update draft ");
+    open(cx, window, &shell, &f.b);
+    open(cx, window, &shell, &c);
+    let installs = Rc::new(Cell::new(0));
+    let state = Rc::new(RefCell::new(Snapshot {
+        phase: Phase::Ready,
+        ..Snapshot::default()
+    }));
+    let data = f.data.clone();
+    let roots = vec![f.a.clone(), f.b.clone(), c.clone()];
+    let backend = TestUpdater {
+        state: state.clone(),
+        installs: installs.clone(),
+        on_install: Box::new(move || {
+            // These assertions run at the exact boundary where installation is authorized.
+            let manifest = WorkspaceStore::new(data.join("workspace.json"))
+                .load()
+                .unwrap()
+                .unwrap();
+            assert_eq!(manifest.open, roots);
+            assert_eq!(manifest.active, roots.last().cloned());
+            let recovery = SessionStore::new(data.join("sessions"))
+                .load(&roots[0])
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                recovery.documents[0].draft.as_deref(),
+                Some("update draft alpha\n")
+            );
+            assert!(
+                SettingsStore::new(data.join("settings.json"))
+                    .load()
+                    .is_ok()
+            );
+        }),
+    };
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.updates = UpdateService::with_backend(Box::new(backend))
+        })
+    });
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| s.request_update_restart(w, cx))
+        })
+        .unwrap();
+    wait_prompt(cx);
+    cx.simulate_prompt_answer("Cancel");
+    pump(cx, |cx| shell.read(cx).close.is_none());
+    assert_eq!(installs.get(), 0);
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| {
+                s.request_update_restart(w, cx);
+                s.request_update_restart(w, cx);
+            })
+        })
+        .unwrap();
+    wait_prompt(cx);
+    cx.simulate_prompt_answer("Keep drafts & close");
+    pump(cx, |_| installs.get() == 1);
+    cx.read(|cx| {
+        assert_eq!(shell.read(cx).projects.len(), 3);
+        assert!(doc.read(cx).dirty(cx));
+    });
+    // Installation failure must not tear down buffers; editing becomes possible again.
+    state.borrow_mut().phase = Phase::Error;
+    pump(cx, |cx| shell.read(cx).close.is_none());
+    edit(cx, window, &doc, "after error ");
+    cx.read(|cx| assert!(doc.read(cx).snapshot(cx).text.contains("after error")));
+    assert_eq!(installs.get(), 1);
+}
+
+#[gpui::test]
+fn update_recovery_failure_never_authorizes_install(cx: &mut TestAppContext) {
+    use crate::updater::{Phase, Snapshot, UpdateService};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    let f = Fixture::new();
+    let (window, shell) = shell(cx, &f);
+    open(cx, window, &shell, &f.a);
+    let a = cx.read(|cx| shell.read(cx).projects[0].workspace.clone());
+    let doc = open_document(cx, window, &a, &f.a.join("file.txt"));
+    edit(cx, window, &doc, "keep me ");
+    let installs = Rc::new(Cell::new(0));
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.updates = UpdateService::with_backend(Box::new(TestUpdater {
+                state: Rc::new(RefCell::new(Snapshot {
+                    phase: Phase::Ready,
+                    ..Snapshot::default()
+                })),
+                installs: installs.clone(),
+                on_install: Box::new(|| panic!("Install must not run")),
+            }))
+        })
+    });
+    // Break the manifest only after pending saves have acknowledged successfully.
+    let receipt = cx.update(|cx| shell.update(cx, |s, _| s.manifest_writer.save(s.snapshot())));
+    receipt.recv_blocking().unwrap().unwrap();
+    fs::write(f.data.join("workspace.json"), "{broken").unwrap();
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| s.request_update_restart(w, cx))
+        })
+        .unwrap();
+    wait_prompt(cx);
+    cx.simulate_prompt_answer("Keep drafts & close");
+    pump(cx, |cx| shell.read(cx).close.is_none());
+    assert_eq!(installs.get(), 0);
+    edit(cx, window, &doc, "still editable ");
+    cx.read(|cx| assert!(doc.read(cx).snapshot(cx).text.contains("still editable")));
+}

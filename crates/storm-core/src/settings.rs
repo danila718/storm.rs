@@ -65,11 +65,12 @@ pub enum CommandId {
     ShowGit,
     ShowChanges,
     ToggleTheme,
+    CheckUpdates,
     Quit,
 }
 
 impl CommandId {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::StopLanguageServers,
         Self::GoToDefinition,
         Self::FindReferences,
@@ -113,6 +114,7 @@ impl CommandId {
         Self::ShowGit,
         Self::ShowChanges,
         Self::ToggleTheme,
+        Self::CheckUpdates,
         Self::Quit,
     ];
 
@@ -162,6 +164,7 @@ impl CommandId {
             Self::ShowGit => "Show Git",
             Self::ShowChanges => "Show working changes",
             Self::ToggleTheme => "Switch light / dark theme",
+            Self::CheckUpdates => "Check for updates…",
             Self::Quit => "Quit storm.rs",
         }
     }
@@ -212,6 +215,7 @@ impl CommandId {
             Self::ShowGit => "cmd-shift-g",
             Self::ShowChanges => "cmd-alt-0",
             Self::ToggleTheme => "cmd-alt-t",
+            Self::CheckUpdates => "cmd-alt-u",
             Self::Quit => "cmd-q",
         }
     }
@@ -221,6 +225,8 @@ impl CommandId {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub automatic_update_checks: bool,
+    pub preview_updates: bool,
     pub rust_analyzer_executable: Option<std::path::PathBuf>,
     pub php_executable: Option<std::path::PathBuf>,
     pub laravel_lsp_executable: Option<std::path::PathBuf>,
@@ -240,6 +246,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            automatic_update_checks: true,
+            preview_updates: false,
             rust_analyzer_executable: None,
             php_executable: None,
             phpactor_executable: None,

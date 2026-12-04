@@ -12,8 +12,9 @@ metadata = json.loads(subprocess.check_output(
 packages = {package["id"]: package for package in metadata["packages"]}
 graph = {node["id"]: node["dependencies"] for node in metadata["resolve"]["nodes"]}
 allowed = {
-    "storm-app": {"storm-core", "storm-platform", "storm-project", "storm-editor", "storm-lsp", "storm-terminal", "storm-git"},
+    "storm-app": {"storm-core", "storm-platform", "storm-project", "storm-editor", "storm-lsp", "storm-terminal", "storm-git", "storm-updater"},
     "storm-core": set(),
+    "storm-updater": set(),
     "storm-platform": {"storm-core"},
     "storm-project": {"storm-core", "storm-platform"},
     "storm-editor": {"storm-core"},

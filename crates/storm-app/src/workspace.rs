@@ -328,6 +328,7 @@ impl ProjectWorkspace {
             | CommandId::NextProject
             | CommandId::PreviousProject
             | CommandId::CommandPalette
+            | CommandId::CheckUpdates
             | CommandId::Quit
             | CommandId::ToggleTheme => return,
             CommandId::ToggleSidebar => {
