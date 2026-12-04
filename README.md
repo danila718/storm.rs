@@ -312,7 +312,7 @@ cargo test --locked --workspace
 cargo build --locked -p storm-app
 ```
 
-Проверка границ анализирует граф зависимостей для Apple Silicon: сервисные crates не должны зависеть от GPUI даже транзитивно. В GitHub Actions те же проверки описаны в [CI workflow](.github/workflows/ci.yml).
+Проверка границ анализирует граф зависимостей для Apple Silicon: сервисные crates не должны зависеть от GPUI даже транзитивно. В GitHub Actions те же проверки выполняет [release workflow](.github/workflows/release.yml).
 
 Тесты проверяют настройки и CLI, конфликт сохранения, CRLF/Unicode, LSP framing/UTF-16, диапазон completion edit, Git stage/unstage и частичные patches, hooks, ветки, ошибки SSH и локальный bare remote и PTY с resize/Ctrl+C. Тест настоящего сервера запускается отдельно:
 
@@ -333,7 +333,7 @@ cargo test --locked -p storm-terminal lazygit_uses -- --ignored
 
 Отдельная [проверка PHP-навигации](fixtures/navigation/README.md) проверяет одноимённые методы разных классов, Unicode и переходы после несохранённого переименования в двух файлах.
 
-CI устанавливает rust-analyzer/rust-src, проверяет настоящий Rust-профиль и упаковку `.app`; Для упаковки CI скачивает закреплённые Phpactor/Laravel PHAR; их интеграционные тесты и LazyGit smoke запускаются отдельно. Workflow запускается на push и pull request; результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
+Проверки GitHub Actions запускаются только при выпуске: push тега `v*` или ручной запуск `Release macOS` с существующим тегом. Обычные коммиты и pull request не расходуют минуты CI. Release workflow устанавливает rust-analyzer/rust-src, проверяет настоящий Rust-профиль, Sparkle и упаковку `.app`, ZIP и DMG. Для упаковки скачиваются закреплённые Phpactor/Laravel PHAR; их интеграционные тесты и LazyGit smoke запускаются отдельно. Результаты доступны в [GitHub Actions](https://github.com/danila718/storm.rs/actions).
 
 ## План и решения
 
