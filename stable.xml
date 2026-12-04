@@ -4,23 +4,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
   <channel>
     <title>Storm updates</title>
     <item>
-      <title>Storm 0.3.3</title>
-      <pubDate>Fri, 04 Dec 2026 15:05:04 +0000</pubDate>
-      <description sparkle:format="plain-text">macOS build: 8.
+      <title>Storm 0.3.5</title>
+      <pubDate>Fri, 04 Dec 2026 16:14:07 +0000</pubDate>
+      <description sparkle:format="plain-text">macOS build: 10.
 
-- В Changes отображаются только имена файлов; полный путь и прежнее имя при переименовании доступны в подсказке.
-- Вместо списков Staged / Unstaged — единый список с чекбоксами, связанными с Git-индексом. Частичный stage обозначен промежуточным состоянием; обе версии доступны в diff. Открытый diff сохраняется при stage/unstage файла.
-- Untracked вынесены в отдельную группу, свёрнутую по умолчанию. Конфликты остаются видимыми и разрешаются явно.
-- Кнопка Hide panel заменена иконкой минуса с подсказкой.
+- Rust-профиль использует анализ по запросу без предварительного прогрева кешей, хранит до 64 синтаксических деревьев и ограничивает рабочие потоки rust-analyzer четырьмя. Build scripts, proc macros и проверка при сохранении остаются включены.
+- Дерево проекта показывает игнорируемые файлы, включая `.env`, и каталоги `target`, `vendor`, `node_modules`, `.local`. Содержимое папок загружается при раскрытии; поиск и быстрый переход сохраняют отдельный индекс с учётом ignore-правил.
+- Названия игнорируемых Git файлов и папок выделены оранжевым, с отдельным оттенком для светлой темы. Учитываются вложенные `.gitignore`, исключения и глобальные правила; отслеживаемые файлы сохраняют обычный цвет, иконки — цвет типа файла.
 </description>
-      <sparkle:version>8</sparkle:version>
-      <sparkle:shortVersionString>0.3.3</sparkle:shortVersionString>
+      <sparkle:version>10</sparkle:version>
+      <sparkle:shortVersionString>0.3.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
       <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <enclosure url="https://github.com/danila718/storm.rs/releases/download/v0.3.3/Storm-0.3.3-arm64.zip" length="45919581" type="application/octet-stream" sparkle:edSignature="kTdGoNYAGVT/LXiTuCEY+1anCsCk2LLllevQCFb3KG2eJYyQnOUEeMHsc83erQFU2JL392isEerJ7mG1xPsICA=="></enclosure>
+      <enclosure url="https://github.com/danila718/storm.rs/releases/download/v0.3.5/Storm-0.3.5-arm64.zip" length="45962980" type="application/octet-stream" sparkle:edSignature="EfRvBel115aeuBasKCQLrgU2WL+wuLQWoGfnhg2vhPN3UdCV/GJ2Ov7eD5+rfUgzG1/xycnxVNCqsbIxPlLrDw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: yx0ePtlH8KPwtPA7iDH1/rhhSxDqwS8999VqcG2JB/II1zBNJ1RVAGe8SZS+fc+H3FnWOoYhRp6H8mLdBlbZBg==
-length: 2033
+edSignature: nii3/2/HK/dMCB/FU4jQvmVD9tiPEaOsfHbuLBggMmn8gBZVOEyjRJL0L+7Na3ZKGq7TYT1ZXE9NFK/ieOKOAw==
+length: 2406
 -->
