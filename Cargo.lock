@@ -6079,6 +6079,7 @@ dependencies = [
  "tree-sitter-containerfile",
  "tree-sitter-dotenv",
  "tree-sitter-php",
+ "tree-sitter-rust",
 ]
 
 [[package]]
@@ -6098,6 +6099,7 @@ dependencies = [
  "anyhow",
  "serde_json",
  "storm-core",
+ "storm-platform",
  "tempfile",
  "tracing",
  "tree-sitter",
@@ -6143,6 +6145,7 @@ dependencies = [
  "async-channel",
  "nix",
  "portable-pty",
+ "storm-platform",
  "tempfile",
 ]
 

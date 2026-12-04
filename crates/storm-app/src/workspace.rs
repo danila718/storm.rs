@@ -523,8 +523,12 @@ impl Workspace {
             if let Some(client) = &self.lsp {
                 let document = &tab.document;
                 document.update(cx, |doc, cx| {
-                    if doc.path.extension().is_some_and(|ext| ext == "php") {
-                        let provider = std::rc::Rc::new(crate::completion::PhpCompletion {
+                    if client
+                        .servers
+                        .iter()
+                        .any(|server| storm_lsp::Hub::accepts(server, &doc.path))
+                    {
+                        let provider = std::rc::Rc::new(crate::completion::LanguageCompletion {
                             buffer: doc.buffer.downgrade(),
                             client: client.clone(),
                             id: doc.id,
@@ -573,22 +577,17 @@ impl Workspace {
             );
         }
         let settings = self.settings.clone();
+        let open_files: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|tab| tab.document.read(cx).path.clone())
+            .collect();
         self.status = "Starting language servers…".into();
         cx.notify();
         let work = cx.background_spawn(async move {
-            let php = settings
-                .php_executable
-                .or_else(|| std::env::var_os("STORM_PHP").map(Into::into))
-                .unwrap_or_else(|| "php".into());
-            let phpactor = settings
-                .phpactor_executable
-                .or_else(|| std::env::var_os("STORM_PHPACTOR").map(Into::into))
-                .unwrap_or_else(|| "phpactor".into());
-            let laravel = settings
-                .laravel_lsp_executable
-                .or_else(|| std::env::var_os("STORM_LARAVEL_LSP").map(Into::into))
-                .unwrap_or_else(|| "laravel-lsp".into());
-            storm_lsp::Hub::start(&root, &php, &phpactor, &laravel)
+            let profiles = storm_lsp::Profile::detect(&root, &open_files);
+            let tools = storm_lsp::Tools::from_settings(&settings);
+            storm_lsp::Hub::start_profiles(&root, &profiles, &tools)
         });
         cx.spawn(async move |owner, cx| {
             let result = work.await;

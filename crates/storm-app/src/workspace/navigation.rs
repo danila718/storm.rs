@@ -163,12 +163,12 @@ impl Workspace {
         let requested = snapshot.clone();
         let open_buffers = snapshots.clone();
         let work = cx.background_spawn(async move {
-            let symbols = storm_editor::php_navigation_symbols(&requested.text);
+            let symbols = storm_editor::navigation_symbols(&requested.path, &requested.text);
             let symbol = symbols.iter().find(|s| s.range.contains(&offset));
             if kind == Kind::Smart && symbol.is_none() {
                 return Ok::<_, anyhow::Error>((
                     vec![],
-                    "No navigable PHP symbol here".to_string(),
+                    "No navigable symbol here".to_string(),
                     None,
                 ));
             }

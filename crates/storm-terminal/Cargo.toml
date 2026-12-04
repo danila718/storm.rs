@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+storm-platform.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 alacritty_terminal.workspace = true

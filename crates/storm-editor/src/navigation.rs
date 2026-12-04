@@ -61,6 +61,83 @@ pub fn php_navigation_symbols(source: &str) -> Vec<NavigationSymbol> {
     symbols
 }
 
+/// Syntax dispatch is independent of LSP transport and symbol resolution.
+pub fn navigation_symbols(path: &std::path::Path, source: &str) -> Vec<NavigationSymbol> {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("php") => php_navigation_symbols(source),
+        Some("rs") => rust_navigation_symbols(source),
+        _ => vec![],
+    }
+}
+
+fn rust_navigation_symbols(source: &str) -> Vec<NavigationSymbol> {
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
+        return vec![];
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return vec![];
+    };
+    let mut pending = vec![tree.root_node()];
+    let mut symbols = Vec::new();
+    while let Some(node) = pending.pop() {
+        if matches!(
+            node.kind(),
+            "identifier" | "type_identifier" | "field_identifier" | "shorthand_field_identifier"
+        ) {
+            let declaration = node.parent().is_some_and(|parent| {
+                matches!(
+                    parent.kind(),
+                    "function_item"
+                        | "function_signature_item"
+                        | "struct_item"
+                        | "enum_item"
+                        | "enum_variant"
+                        | "trait_item"
+                        | "type_item"
+                        | "mod_item"
+                        | "const_item"
+                        | "static_item"
+                        | "field_declaration"
+                        | "macro_definition"
+                ) && parent.child_by_field_name("name") == Some(node)
+                    || matches!(parent.kind(), "let_declaration" | "parameter")
+                        && parent.child_by_field_name("pattern") == Some(node)
+            });
+            symbols.push(NavigationSymbol {
+                range: node.byte_range(),
+                declaration,
+            });
+        }
+        // Token trees in macros still contain identifiers, but literals/comments
+        // must never become links merely because they contain an identifier.
+        if matches!(
+            node.kind(),
+            "string_literal"
+                | "raw_string_literal"
+                | "char_literal"
+                | "line_comment"
+                | "block_comment"
+        ) {
+            continue;
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.named_children(&mut cursor));
+    }
+    symbols.sort_by_key(|symbol| symbol.range.start);
+    symbols
+}
+
+fn supports_navigation(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("php" | "rs")
+    )
+}
+
 pub struct Navigate {
     pub offset: usize,
 }
@@ -91,7 +168,7 @@ impl Document {
         self.clear_navigation_hover(cx);
         self.navigation.symbols.clear();
         self.navigation.task = None;
-        if self.path.extension().is_none_or(|ext| ext != "php") {
+        if !supports_navigation(&self.path) {
             return;
         }
         let snapshot = self.snapshot(cx);
@@ -100,8 +177,9 @@ impl Document {
                 .timer(std::time::Duration::from_millis(60))
                 .await;
             let source = snapshot.text.clone();
+            let path = snapshot.path.clone();
             let symbols = cx
-                .background_spawn(async move { php_navigation_symbols(&source) })
+                .background_spawn(async move { navigation_symbols(&path, &source) })
                 .await;
             let _ = owner.update(cx, |doc, cx| {
                 if doc.id == snapshot.id && doc.version.load(Ordering::SeqCst) == snapshot.version.0
@@ -197,7 +275,7 @@ impl Document {
             || !event.modifiers.secondary(cx)
             || event.modifiers.alt
             || event.modifiers.shift
-            || self.path.extension().is_none_or(|ext| ext != "php")
+            || !supports_navigation(&self.path)
         {
             return;
         }
@@ -275,6 +353,24 @@ fn identifier_range(source: &str, offset: usize) -> Option<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::{identifier_range, php_navigation_symbols};
+    #[test]
+    fn rust_symbols_distinguish_declarations_calls_and_literals() {
+        let source = r#"struct Mailer; impl Mailer { fn send(&self) {} } fn main() { let mail = Mailer; mail.send(); let s = "send"; /* send */ }"#;
+        let symbols = super::navigation_symbols(std::path::Path::new("main.rs"), source);
+        let sends: Vec<_> = symbols
+            .iter()
+            .filter(|s| &source[s.range.clone()] == "send")
+            .collect();
+        assert_eq!(sends.len(), 2);
+        assert!(sends[0].declaration);
+        assert!(!sends[1].declaration);
+        let mail: Vec<_> = symbols
+            .iter()
+            .filter(|s| &source[s.range.clone()] == "mail")
+            .collect();
+        assert!(mail[0].declaration);
+        assert!(!mail[1].declaration);
+    }
     #[test]
     fn declarations_are_distinct_from_calls_comments_and_strings() {
         let text = "<?php\n// function send()\nclass Mailer { public function\n send() {} }\n$m->send(); $m?->send(); Mailer::send(); 'send'; /* send */";

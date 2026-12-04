@@ -2,9 +2,11 @@
 mod edits;
 mod hub;
 mod laravel;
+mod profiles;
 use anyhow::{Context, Result, bail, ensure};
 pub use edits::*;
 pub use hub::*;
+pub use profiles::{Profile, Tools};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -37,8 +39,8 @@ struct Process(Option<Child>);
 impl Drop for Process {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
+            storm_platform::process::terminate_group(&mut child);
             thread::spawn(move || {
-                let _ = child.kill();
                 let _ = child.wait();
             });
         }
@@ -78,6 +80,12 @@ impl Client {
     }
     /// Call only after project trust, on a background executor.
     pub fn spawn(root: &Path, mut command: Command, initialization_options: Value) -> Result<Self> {
+        storm_platform::configure_tool(&mut command);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
         let mut child = command
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -148,6 +156,31 @@ impl Client {
             capabilities: Mutex::new(Value::Null),
             command_gate: Mutex::new(()),
         }));
+        // A crashed server can leave descendants holding stdout open. Watch the
+        // actual child as well as EOF, and release requests/children in that case.
+        let weak = Arc::downgrade(&client.0);
+        thread::Builder::new()
+            .name("storm-lsp-process".into())
+            .spawn(move || {
+                while let Some(inner) = weak.upgrade() {
+                    if !inner.shared.alive.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let exited = inner
+                        ._process
+                        .lock()
+                        .unwrap()
+                        .0
+                        .as_mut()
+                        .is_none_or(|child| child.try_wait().is_ok_and(|status| status.is_some()));
+                    if exited {
+                        Client(inner).stop();
+                        break;
+                    }
+                    drop(inner);
+                    thread::sleep(Duration::from_millis(100));
+                }
+            })?;
         let uri = file_uri(root)?;
         let result = client.request("initialize", json!({
             "processId":std::process::id(), "rootUri":uri,
@@ -227,6 +260,10 @@ impl Client {
     pub fn stop(&self) {
         let _ = self.notify("exit", json!({}));
         self.0.shared.alive.store(false, Ordering::Release);
+        self.0.shared.diagnostics.lock().unwrap().clear();
+        for (_, sender) in self.0.shared.pending.lock().unwrap().drain() {
+            let _ = sender.send(Err("Language server stopped".into()));
+        }
         let process = std::mem::replace(&mut *self.0._process.lock().unwrap(), Process(None));
         drop(process);
     }

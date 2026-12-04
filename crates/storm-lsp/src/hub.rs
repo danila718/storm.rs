@@ -1,10 +1,7 @@
-use crate::{Client, file_uri};
+use crate::{Client, Profile, Tools, file_uri};
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 use storm_core::DocumentSnapshot;
 
 pub fn language_id(path: &Path) -> &'static str {
@@ -39,33 +36,21 @@ pub struct Response {
     pub value: Value,
 }
 impl Hub {
-    pub fn start(root: &Path, php: &Path, phpactor: &Path, laravel: &Path) -> Self {
+    pub fn start_profiles(root: &Path, profiles: &[Profile], tools: &Tools) -> Self {
         std::thread::scope(|scope| {
-            let php_task = scope.spawn(|| Client::start(root, php, phpactor));
-            let laravel_task = root.join("artisan").is_file().then(|| {
-                scope.spawn(|| {
-                    let mut command = if laravel.extension().is_some_and(|s| s == "phar") {
-                        let mut c = Command::new(php);
-                        c.arg(laravel);
-                        c
-                    } else {
-                        Command::new(laravel)
-                    };
-                    command.arg("--no-ansi");
-                    Client::spawn(
-                        root,
-                        command,
-                        json!({"phpCommand":[php],"pestGenerateDocBlocks":false}),
-                    )
-                })
-            });
+            let tasks: Vec<_> = profiles
+                .iter()
+                .copied()
+                .map(|profile| (profile, scope.spawn(move || profile.start(root, tools))))
+                .collect();
             let mut hub = Self {
-                root: root.join("artisan").is_file().then(|| root.to_path_buf()),
+                root: profiles
+                    .contains(&Profile::Laravel)
+                    .then(|| root.to_path_buf()),
                 ..Self::default()
             };
-            hub.add("Phpactor", &["php"], php_task.join().unwrap());
-            if let Some(task) = laravel_task {
-                hub.add("Laravel", &["php", "blade"], task.join().unwrap());
+            for (profile, task) in tasks {
+                hub.add(profile.name(), profile.languages(), task.join().unwrap());
             }
             hub
         })
@@ -81,6 +66,9 @@ impl Hub {
         }
     }
     pub fn summary(&self) -> String {
+        if self.servers.is_empty() && self.failures.is_empty() {
+            return "No language profile detected".into();
+        }
         self.servers
             .iter()
             .map(|s| {

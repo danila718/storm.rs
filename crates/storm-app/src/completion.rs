@@ -15,14 +15,14 @@ use std::{
 };
 use storm_core::{DocumentId, DocumentSnapshot, DocumentVersion};
 
-pub struct PhpCompletion {
+pub struct LanguageCompletion {
     pub buffer: WeakEntity<EditorState>,
     pub client: storm_lsp::Hub,
     pub id: DocumentId,
     pub path: PathBuf,
     pub version: Arc<AtomicU64>,
 }
-impl CompletionProvider for PhpCompletion {
+impl CompletionProvider for LanguageCompletion {
     fn completions(
         &self,
         text: &Rope,
@@ -64,7 +64,7 @@ impl CompletionProvider for PhpCompletion {
             let source = snapshot.text.clone();
             let response = client
                 .completion(snapshot, offset)
-                .inspect_err(|error| tracing::warn!(%error, "PHP completion failed"))?;
+                .inspect_err(|error| tracing::warn!(%error, "Language completion failed"))?;
             if version.load(Ordering::SeqCst) != revision {
                 return Ok(CompletionResponse::Array(vec![]));
             }
@@ -78,6 +78,7 @@ impl CompletionProvider for PhpCompletion {
         text.chars().last().is_some_and(|c| {
             c.is_alphanumeric()
                 || matches!(c, '$' | '_' | '>' | ':')
+                || (self.path.extension().is_some_and(|ext| ext == "rs") && c == '.')
                 || (self.path.to_string_lossy().ends_with(".blade.php") && c == '-')
         })
     }
@@ -172,7 +173,7 @@ fn merge_import_edits(item: &mut lsp_types::CompletionItem, source: &str) -> any
     Ok(())
 }
 
-impl gpui_kit::component::input::HoverProvider for PhpCompletion {
+impl gpui_kit::component::input::HoverProvider for LanguageCompletion {
     fn hover(
         &self,
         text: &Rope,

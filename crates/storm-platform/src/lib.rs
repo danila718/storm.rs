@@ -1,4 +1,6 @@
 //! Filesystem locations and ordered settings persistence, independent of GPUI.
+mod environment;
+pub use environment::{configure_tool, tool_path};
 
 pub mod process;
 mod settings;

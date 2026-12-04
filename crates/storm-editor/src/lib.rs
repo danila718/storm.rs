@@ -18,7 +18,7 @@ mod navigation;
 mod theme;
 use languages::language_for_path;
 pub use languages::register_languages;
-pub use navigation::{Navigate, NavigationSymbol, php_navigation_symbols};
+pub use navigation::{Navigate, NavigationSymbol, navigation_symbols, php_navigation_symbols};
 pub use theme::apply_color_scheme;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);

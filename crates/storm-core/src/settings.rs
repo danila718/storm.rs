@@ -209,6 +209,7 @@ impl CommandId {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub rust_analyzer_executable: Option<std::path::PathBuf>,
     pub php_executable: Option<std::path::PathBuf>,
     pub laravel_lsp_executable: Option<std::path::PathBuf>,
     pub phpactor_executable: Option<std::path::PathBuf>,
@@ -227,6 +228,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            rust_analyzer_executable: None,
             php_executable: None,
             phpactor_executable: None,
             laravel_lsp_executable: None,

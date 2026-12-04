@@ -15,7 +15,16 @@ fn real_php_and_laravel() -> Result<()> {
     let php = std::env::var_os("STORM_PHP").context("STORM_PHP")?;
     let phar = std::env::var_os("STORM_PHPACTOR").context("STORM_PHPACTOR")?;
     let laravel = std::env::var_os("STORM_LARAVEL_LSP").context("STORM_LARAVEL_LSP")?;
-    let hub = Hub::start(&root, php.as_ref(), phar.as_ref(), laravel.as_ref());
+    let hub = Hub::start_profiles(
+        &root,
+        &[storm_lsp::Profile::Php, storm_lsp::Profile::Laravel],
+        &storm_lsp::Tools {
+            php: php.into(),
+            phpactor: phar.into(),
+            laravel: laravel.into(),
+            rust_analyzer: "rust-analyzer".into(),
+        },
+    );
     ensure!(hub.servers.len() == 2, "{}", hub.summary());
     let base = std::fs::read_to_string(root.join("scenarios.php"))?;
     let snapshot = DocumentSnapshot {

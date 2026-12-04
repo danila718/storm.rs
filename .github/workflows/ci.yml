@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy,rust-src
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy,rust-src,rust-analyzer
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check crate boundaries
@@ -22,5 +22,9 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked --workspace
+      - name: Rust language profile
+        run: cargo test --locked -p storm-lsp --test rust -- --ignored
       - name: Build application
         run: cargo build --locked -p storm-app
+      - name: Package local alpha
+        run: python3 scripts/package_macos.py --profile debug --no-build

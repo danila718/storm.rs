@@ -26,6 +26,7 @@ pub fn capture_with_input(
     timeout: Duration,
 ) -> Result<Output> {
     let mut command = Command::new(program);
+    crate::configure_tool(&mut command);
     command
         .args(args)
         .current_dir(cwd)
@@ -107,18 +108,22 @@ struct Guard(Option<Child>);
 impl Drop for Guard {
     fn drop(&mut self) {
         if let Some(child) = self.0.as_mut() {
-            #[cfg(unix)]
-            {
-                use nix::{
-                    sys::signal::{Signal, killpg},
-                    unistd::Pid,
-                };
-                let _ = killpg(Pid::from_raw(child.id() as i32), Signal::SIGKILL);
-            }
-            let _ = child.kill();
+            terminate_group(child);
             let _ = child.wait();
         }
     }
+}
+/// Only for children spawned in their own process group. Does not wait on pipes.
+pub fn terminate_group(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        use nix::{
+            sys::signal::{Signal, killpg},
+            unistd::Pid,
+        };
+        let _ = killpg(Pid::from_raw(child.id() as i32), Signal::SIGKILL);
+    }
+    let _ = child.kill();
 }
 fn bounded_read(mut reader: impl Read) -> Result<Vec<u8>> {
     const LIMIT: usize = 8 * 1024 * 1024;

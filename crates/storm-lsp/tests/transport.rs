@@ -76,3 +76,47 @@ fn multiple_documents_cancel_stale_responses_and_isolate_stopped_server() -> Res
     assert_eq!(completions[0]["label"], "alive");
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn stop_drop_and_crash_release_descendants_and_allow_restart() -> Result<()> {
+    for action in ["stop", "drop", "crash"] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let peer = client(&root)?;
+        if action == "crash" {
+            let start = Instant::now();
+            assert!(peer.request("test/crash", json!({})).is_err());
+            ensure!(
+                start.elapsed() < Duration::from_secs(3),
+                "Crash held request until timeout"
+            );
+            assert!(!peer.is_alive());
+        } else {
+            peer.request("test/child", json!({}))?;
+        }
+        let pid = std::fs::read_to_string(root.join("child-pid"))?;
+        if action == "stop" {
+            peer.stop();
+        }
+        drop(peer);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let result = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()?;
+            let state = String::from_utf8_lossy(&result.stdout);
+            if !result.status.success() || state.trim().starts_with('Z') {
+                break;
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "Descendant still running after {action}: {pid}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let restarted = client(&root)?;
+        assert!(restarted.request("test/state", json!({})).is_ok());
+    }
+    Ok(())
+}

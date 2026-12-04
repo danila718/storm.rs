@@ -131,6 +131,7 @@ impl Session {
         let mut writer = pair.master.take_writer()?;
         let mut command = CommandBuilder::new(shell);
         command.cwd(root);
+        command.env("PATH", storm_platform::tool_path());
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         let mut child = pair.slave.spawn_command(command).context("Start shell")?;

@@ -2,6 +2,8 @@
 import json
 import pathlib
 import sys
+import subprocess
+import os
 
 opened = {}
 cancelled = []
@@ -44,6 +46,12 @@ while True:
         pathlib.Path('waiting').write_text('ready')
     elif method == '$/cancelRequest':
         cancelled.append(params['id'])
+    elif method in ('test/child', 'test/crash'):
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])
+        pathlib.Path('child-pid').write_text(str(child.pid))
+        if method == 'test/crash':
+            os._exit(1)
+        reply(request, child.pid)
     elif method == 'test/state':
         reply(request, {'opened': opened, 'cancelled': cancelled})
     elif method == 'textDocument/completion':
